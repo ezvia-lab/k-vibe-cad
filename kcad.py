@@ -109,7 +109,8 @@ def cmd_build(name, *_):
     fill = {  # HTML 자리는 html.escape, 스크립트 자리는 JSON(</script> 끊김 방지)
         "__TITLE__": html.escape(title),
         "__TITLE_JS__": json.dumps(title).replace("<", "\\u003c"),
-        "__SUMMARY__": html.escape(f"크기 {' × '.join(map(str, info['크기_mm']))} mm · 최대 {info['최대무게_g']} g(PLA 꽉 채움 기준)"),
+        "__SUMMARY__": html.escape(f"크기 {' × '.join(map(str, info['크기_mm']))} mm · 최대 {info['최대무게_g']} g(PLA 꽉 채움 기준)"
+                                   f" · 인치 {' × '.join(f'{v / 25.4:.2f}' for v in info['크기_mm'])}"),
         "__STL__": base64.b64encode((out / "model.stl").read_bytes()).decode(),
     }
     viewer = (ROOT / "viewer.html").read_text(encoding="utf-8")
@@ -152,7 +153,7 @@ def cmd_order(name, *_):
     info = json.loads((out / "info.json").read_text(encoding="utf-8"))
     sheet = (
         f"[3D 프린트 견적 요청]\n물건: {name} ({info['버전']})\n"
-        f"크기: {' x '.join(map(str, info['크기_mm']))} mm\n부피: {info['부피_cm3']} cm3\n"
+        f"크기: {' x '.join(map(str, info['크기_mm']))} mm ({' x '.join(f'{v / 25.4:.2f}' for v in info['크기_mm'])} inch)\n부피: {info['부피_cm3']} cm3\n"
         "재질: (PLA / PETG / ABS)\n색상:\n수량:\n납기:\n첨부: model.stl, model.step\n"
     )
     target = path / f"주문_{name}_{info['버전']}.zip"
