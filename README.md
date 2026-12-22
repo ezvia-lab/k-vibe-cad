@@ -9,6 +9,10 @@
     python -m venv .venv
     .venv\Scripts\python -m pip install build123d
 
+## 설계도를 받으면
+
+AI가 `check`로 자동 점검하고(조각·크기·받침 필요한 면), 설계 지침으로 검토해 고칠 점을 제안한 뒤, 고른 것만 고칩니다.
+
 ## 두 가지 방식
 
 - **AI형**: 말로 요청하고, 미리보기를 보며 의견을 주면 AI가 고칩니다.

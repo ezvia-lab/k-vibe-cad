@@ -3,6 +3,7 @@
   python kcad.py new 이름 "원하는 물건 설명"
   python kcad.py open 이름 파일.step        # 기존 캐드 파일(STEP·STL) 열기
   python kcad.py serve 이름                 # 전문가형: 화면에서 값 넣고 다시 만들기
+  python kcad.py check 이름                 # 출력하기 전 자동 점검
   python kcad.py build 이름                 # 새 버전(v1, v2 …) 생성
   python kcad.py feedback 이름 "의견"       # 최신 버전에 의견 기록
   python kcad.py approve 이름 [버전]        # 확정
@@ -17,6 +18,7 @@ import math
 import re
 import runpy
 import shutil
+import struct
 import sys
 import tempfile
 import zipfile
@@ -239,6 +241,43 @@ def cmd_build(name, *_):
     if info["조각수"] > 1:
         print(f"주의: 조각이 {info['조각수']}개로 떨어져 있습니다.")
     print(f"v{number}: {out / 'preview.html'}")
+
+
+def overhang(stl):
+    """받침 없이 뽑기 어려운 면(수직에서 45도 넘게 매달림, 바닥 면 제외)의 넓이 mm2."""
+    data = stl.read_bytes()
+    faces = [struct.unpack_from("<12f", data, 84 + i * 50) for i in range(struct.unpack_from("<I", data, 80)[0])]
+    floor = min(z for f in faces for z in f[5::3])
+    total = 0.0
+    for f in faces:
+        a, b, c = f[3:6], f[6:9], f[9:12]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        length = math.hypot(*n)
+        if length and n[2] / length < -0.72 and max(a[2], b[2], c[2]) > floor + 0.1:
+            total += length / 2
+    return total
+
+
+def cmd_check(name, *_):
+    path = project(name)
+    done = versions(path)
+    if not done:
+        sys.exit("build 먼저.")
+    info = json.loads((done[-1] / "info.json").read_text(encoding="utf-8"))
+    size, area = info["크기_mm"], overhang(done[-1] / "model.stl")
+    found = []
+    if info["조각수"] > 1:
+        found.append(f"조각이 {info['조각수']}개로 떨어져 있습니다.")
+    if sorted(size)[0] < 1.2:
+        found.append("가장 얇은 방향이 1.2mm보다 작습니다.")
+    if any(s > limit for s, limit in zip(sorted(size), (220, 220, 250))):
+        found.append("흔한 가정용 프린터(220×220×250mm)보다 큽니다. 나눠 뽑거나 업체에 확인하세요.")
+    if area > 100:
+        found.append(f"받침이 필요할 수 있는 면이 약 {area / 100:.1f} cm2 있습니다.")
+    print(f"{done[-1].name} 점검 ({' x '.join(map(str, size))} mm)")
+    print("\n".join("- " + t for t in found) or "- 자동 점검에서 걸린 것 없음")
+    print("벽 두께·틈·힘 받는 방향은 자동으로 못 봅니다. 설계지침.md 기준으로 AI가 확인하세요.")
 
 
 def cmd_feedback(name, text="", *_):
