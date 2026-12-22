@@ -1,0 +1,8 @@
+.venv/
+projects/
+__pycache__/
+examples/*/versions/
+examples/*/기록.md
+examples/*/확정.txt
+examples/*/*.zip
+작업지시.md
