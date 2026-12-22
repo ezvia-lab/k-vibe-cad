@@ -1,21 +1,26 @@
 """한국형 text-to-cad: 만들기 → 의견 → 수정 → 확정 → 주문서.
 
   python kcad.py new 이름 "원하는 물건 설명"
+  python kcad.py open 이름 파일.step        # 기존 캐드 파일(STEP·STL) 열기
+  python kcad.py serve 이름                 # 전문가형: 화면에서 값 넣고 다시 만들기
   python kcad.py build 이름                 # 새 버전(v1, v2 …) 생성
   python kcad.py feedback 이름 "의견"       # 최신 버전에 의견 기록
   python kcad.py approve 이름 [버전]        # 확정
   python kcad.py order 이름                 # 확정본으로 주문 묶음(zip)
 """
+import ast
 import base64
 import datetime
 import html
 import json
+import math
 import re
 import runpy
 import shutil
 import sys
 import tempfile
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -31,6 +36,32 @@ PARAMS = {"가로": 60, "세로": 40, "높이": 10}
 def build():
     p = PARAMS
     return Box(p["가로"], p["세로"], p["높이"])
+'''
+
+
+# 가져온 캐드 파일용. 3D 엔진이 한글 경로를 못 읽어 임시 폴더에 복사해 연다.
+OPEN_TEMPLATE = '''import shutil
+import tempfile
+from pathlib import Path
+
+from build123d import *
+
+# 배율: 1이면 원본 크기. 구멍 추가·자르기 같은 수정은 build() 안에 덧붙인다.
+PARAMS = {"배율": 1.0}
+SOURCE = Path(__file__).resolve().parent / "원본__EXT__"
+
+
+def load():
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = shutil.copy(SOURCE, Path(tmp) / "source__EXT__")
+        if copy.suffix == ".stl":
+            shapes = Mesher().read(copy)
+            return shapes[0] if len(shapes) == 1 else Compound(children=shapes)
+        return import_step(copy)
+
+
+def build():
+    return scale(load(), PARAMS["배율"])
 '''
 
 
@@ -68,6 +99,93 @@ def cmd_new(name, request="", *_):
     (path / "model.py").write_text(TEMPLATE, encoding="utf-8")
     note(path, f"요청: {request}")
     print(f"만듦: {path / 'model.py'}")
+
+
+def cmd_open(name, source="", *_):
+    source = Path(source)
+    ext = {".step": ".step", ".stp": ".step", ".stl": ".stl"}.get(source.suffix.lower())
+    if not ext or not source.is_file():
+        sys.exit("STEP(.step .stp) 또는 STL 파일을 지정하세요. DWG·DXF는 아직 안 됩니다.")
+    path = PROJECTS / safe(name)
+    if path.exists():
+        sys.exit(f"이미 있음: {name}")
+    path.mkdir(parents=True)
+    shutil.copy(source, path / f"원본{ext}")
+    (path / "model.py").write_text(OPEN_TEMPLATE.replace("__EXT__", ext), encoding="utf-8")
+    note(path, f"가져온 파일: {source.name}")
+    cmd_build(name)
+
+
+def set_params(source, changes):
+    """model.py의 PARAMS에서 바뀐 값만 갈아 끼운다(주석·줄 모양은 그대로)."""
+    node = next((n.value for n in ast.parse(source).body if isinstance(n, ast.Assign)
+                 and any(getattr(t, "id", "") == "PARAMS" for t in n.targets)), None)
+    if not isinstance(node, ast.Dict):
+        raise ValueError("model.py에 PARAMS = {...} 가 없습니다.")
+    lines = source.encode("utf-8").splitlines(keepends=True)
+    start = [0]
+    for line in lines:
+        start.append(start[-1] + len(line))
+    data, edits = b"".join(lines), []
+    for key, value in zip(node.keys, node.values):
+        name = ast.literal_eval(key)
+        if name not in changes:
+            continue
+        old, new = ast.literal_eval(value), changes[name]
+        if isinstance(old, str):
+            ok = isinstance(new, str) and len(new) <= 100
+        else:
+            ok = type(new) in (int, float) and math.isfinite(new) and abs(new) <= 100000
+        if not ok:
+            raise ValueError(f"{name}: 넣을 수 없는 값")
+        if new != old:
+            edits.append((start[value.lineno - 1] + value.col_offset,
+                          start[value.end_lineno - 1] + value.end_col_offset, repr(new).encode("utf-8")))
+    for a, b, text in sorted(edits, reverse=True):
+        data = data[:a] + text + data[b:]
+    return data.decode("utf-8")
+
+
+def cmd_serve(name, port="8770", *_):
+    path, port = project(name), int(port)
+    if not versions(path):
+        cmd_build(name)
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, code, body, kind="text/plain"):
+            self.send_response(code)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.headers.get("Host") not in hosts or self.path != "/":
+                return self.reply(404, b"")
+            self.reply(200, (versions(path)[-1] / "preview.html").read_bytes(), "text/html")
+
+        def do_POST(self):
+            # 다른 웹사이트가 몰래 값을 바꾸지 못하게 주소·형식을 확인한다.
+            origin = self.headers.get("Origin")
+            if (self.headers.get("Host") not in hosts or self.path != "/build"
+                    or self.headers.get("Content-Type") != "application/json"
+                    or (origin and origin.removeprefix("http://") not in hosts)):
+                return self.reply(403, b"")
+            model = path / "model.py"
+            before = model.read_text(encoding="utf-8")
+            try:
+                changes = json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 10000)))
+                model.write_text(set_params(before, changes), encoding="utf-8")
+                cmd_build(name)
+                (path / "확정.txt").unlink(missing_ok=True)
+                self.reply(200, b"ok")
+            except (Exception, SystemExit) as error:
+                model.write_text(before, encoding="utf-8")  # 실패하면 원래대로
+                self.reply(400, f"이 값으로는 만들 수 없습니다. {error}".encode("utf-8"))
+
+    print(f"전문가형 화면: http://127.0.0.1:{port}  (끝내려면 Ctrl+C)", flush=True)
+    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
 def cmd_build(name, *_):
@@ -109,8 +227,8 @@ def cmd_build(name, *_):
     fill = {  # HTML 자리는 html.escape, 스크립트 자리는 JSON(</script> 끊김 방지)
         "__TITLE__": html.escape(title),
         "__TITLE_JS__": json.dumps(title).replace("<", "\\u003c"),
-        "__SUMMARY__": html.escape(f"크기 {' × '.join(map(str, info['크기_mm']))} mm · 최대 {info['최대무게_g']} g(PLA 꽉 채움 기준)"
-                                   f" · 인치 {' × '.join(f'{v / 25.4:.2f}' for v in info['크기_mm'])}"),
+        "__SUMMARY__": html.escape(f"최대 {info['최대무게_g']} g(PLA 꽉 채움 기준)"),
+        "__INFO_JS__": json.dumps(info, ensure_ascii=False).replace("<", "\\u003c"),
         "__STL__": base64.b64encode((out / "model.stl").read_bytes()).decode(),
     }
     viewer = (ROOT / "viewer.html").read_text(encoding="utf-8")

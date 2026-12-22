@@ -11,20 +11,36 @@ h1{font-size:18px;margin:0}
 #view{height:62vh;touch-action:none}
 textarea{width:100%;box-sizing:border-box;height:70px;font:inherit}
 button{font:inherit;padding:10px 14px;margin:6px 6px 0 0}
+#view{position:relative}
+.dim{font-size:13px;background:#fff;border:1px solid #c2410c;color:#c2410c;border-radius:4px;padding:1px 6px;white-space:nowrap}
+select{font:inherit}
+#params{font-size:14px;margin:0 0 8px;color:#444}
+.tabs button.on{background:#2f8f83;color:#fff;border-color:#2f8f83}
+#params{display:flex;flex-wrap:wrap;gap:6px 14px;max-height:22vh;overflow:auto}
+#params input{width:90px;font:inherit}
+[hidden]{display:none!important}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
-<header><h1>__TITLE__</h1><div>__SUMMARY__</div></header>
+<header><h1>__TITLE__</h1><div>단위 <select id="unit"></select> · <span id="size"></span> · __SUMMARY__</div></header>
 <div id="view"></div>
 <footer>
+<div class="tabs"><button id="tab-ai" class="on">AI형</button> <button id="tab-pro">전문가형</button></div>
+<div id="ai">
 <textarea id="memo" placeholder="고치고 싶은 점을 적어 주세요. 예: 더 두껍게, 구멍 2개 추가"></textarea>
 <button id="fix">의견 복사</button><button id="ok">이대로 확정 복사</button> <span id="msg"></span>
+</div>
+<form id="pro" hidden>
+<div id="params"></div>
+<button>값대로 다시 만들기</button> <span id="msg"></span>
+</form>
 </footer>
 <script type="module">
 import * as THREE from "three";
 import {STLLoader} from "three/addons/loaders/STLLoader.js";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {CSS2DRenderer, CSS2DObject} from "three/addons/renderers/CSS2DRenderer.js";
 
 const box = document.getElementById("view");
 const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
@@ -44,9 +60,91 @@ sun.position.set(-1, -0.6, 0.7);
 scene.add(sun);
 scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({color:0x0d3b36})));
 camera.up.set(0, 0, 1);
-camera.position.set(r * 2, -r * 2.4, r * 1.8);
+camera.position.set(r * 2.2, -r * 2.7, r * 2);
 const controls = new OrbitControls(camera, renderer.domElement);
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+// 캐드처럼 치수선(가로·세로·높이)과 단위 바꾸기. 도면 원본은 항상 mm.
+const INFO = __INFO_JS__;
+const UNITS = {"mm":[1,1], "cm":[10,2], "m":[1000,4], "inch":[25.4,3], "feet":[304.8,3], "자":[303.03,3], "치":[30.303,2]};
+const show = (mm, u) => +(mm / UNITS[u][0]).toFixed(UNITS[u][1]) + " " + u;
+
+const labels = new CSS2DRenderer();
+labels.setSize(box.clientWidth, box.clientHeight);
+Object.assign(labels.domElement.style, {position:"absolute", top:0, left:0, pointerEvents:"none"});
+box.appendChild(labels.domElement);
+
+geo.computeBoundingBox();
+const {min, max} = geo.boundingBox, gap = r * 0.18;
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const red = new THREE.LineBasicMaterial({color:0xc2410c});
+const dims = [  // 이름, 모서리 양 끝, 바깥으로 밀 방향
+  ["가로", V(min.x, min.y, min.z), V(max.x, min.y, min.z), V(0, -gap, 0), max.x - min.x],
+  ["세로", V(max.x, min.y, min.z), V(max.x, max.y, min.z), V(gap, 0, 0), max.y - min.y],
+  ["높이", V(min.x, min.y, min.z), V(min.x, min.y, max.z), V(-gap, 0, 0), max.z - min.z],
+].map(([name, a, b, off, len]) => {
+  const c = a.clone().add(off), d = b.clone().add(off);
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([a, c, b, d, c, d]), red));
+  const el = document.createElement("div");
+  el.className = "dim";
+  const tag = new CSS2DObject(el);
+  tag.position.copy(c).lerp(d, 0.5);
+  scene.add(tag);
+  return {name, el, len};
+});
+
+// 전문가형: 치수마다 칸 하나. 길이는 고른 단위로 넣고 mm로 바꿔 보낸다.
+const isLength = (k, v) => typeof v === "number" && !/각|개수|수량|배율/.test(k);
+const inputs = Object.entries(INFO["치수"]).map(([k, v]) => {
+  const label = document.createElement("label"), input = document.createElement("input"), unit = document.createElement("span");
+  input.type = typeof v === "number" ? "number" : "text";
+  input.step = "any";
+  input.oninput = () => input.dataset.edited = "1";
+  label.append(k + " ", input, unit);
+  document.getElementById("params").append(label);
+  return {k, v, input, unit};
+});
+const fill = u => inputs.forEach(({k, v, input, unit}) => {
+  delete input.dataset.edited;
+  input.value = isLength(k, v) ? +(v / UNITS[u][0]).toFixed(UNITS[u][1]) : v;
+  unit.textContent = isLength(k, v) ? " " + u : k.includes("각") ? " °" : "";
+});
+
+for (const id of ["ai", "pro"]) document.getElementById("tab-" + id).onclick = () => {
+  for (const other of ["ai", "pro"]) {
+    document.getElementById(other).hidden = other !== id;
+    document.getElementById("tab-" + other).classList.toggle("on", other === id);
+  }
+  dispatchEvent(new Event("resize"));
+};
+
+document.getElementById("pro").onsubmit = async e => {
+  e.preventDefault();
+  const msg = document.getElementById("msg");
+  if (!location.protocol.startsWith("http")) return msg.textContent = "python kcad.py serve 이름 으로 연 화면에서만 됩니다.";
+  const u = select.value, changes = {};
+  for (const {k, v, input} of inputs) if (input.dataset.edited && input.value !== "")
+    changes[k] = typeof v !== "number" ? input.value : isLength(k, v) ? +(input.value * UNITS[u][0]).toFixed(3) : +input.value;
+  msg.textContent = "만드는 중…";
+  try {
+    const res = await fetch("/build", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(changes)});
+    if (res.ok) location.reload(); else msg.textContent = await res.text() || "실패했습니다.";
+  } catch { msg.textContent = "전문가형 화면은 python kcad.py serve 이름 으로 열어야 합니다."; }
+};
+
+const select = document.getElementById("unit");
+Object.keys(UNITS).forEach(u => select.add(new Option(u)));
+const draw = () => {
+  const u = select.value;
+  dims.forEach(d => d.el.textContent = d.name + " " + show(d.len, u));
+  document.getElementById("size").textContent = "크기 " + dims.map(d => show(d.len, u)).join(" × ");
+  fill(u);
+};
+select.value = localStorage.getItem("kcad-unit") || "mm";
+select.onchange = () => { localStorage.setItem("kcad-unit", select.value); draw(); };
+draw();
+
+controls.target.set(0, 0, 0);
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); labels.render(scene, camera); });
 
 const copy = async text => {
   await navigator.clipboard.writeText(text);

@@ -9,6 +9,12 @@
     python -m venv .venv
     .venv\Scripts\python -m pip install build123d
 
+## 두 가지 방식
+
+- **AI형**: 말로 요청하고, 미리보기를 보며 의견을 주면 AI가 고칩니다.
+- **전문가형**: `.venv\Scripts\python kcad.py serve 휴대폰거치대` 후 http://127.0.0.1:8770 에서 치수를 직접 넣어 다시 만듭니다.
+- **기존 파일 고치기**: `.venv\Scripts\python kcad.py open 이름 파일.step` (STEP·STL. DWG·DXF는 아직 안 됨)
+
 ## 쓰는 법
 
 이 폴더에서 Claude Code나 Codex를 열고 "휴대폰 거치대 만들어줘"라고 말합니다.
@@ -17,3 +23,9 @@
 ## 출처
 
 [earthtojake/text-to-cad](https://github.com/earthtojake/text-to-cad)(MIT)에서 아이디어를 얻었고, 3D 엔진은 [build123d](https://github.com/gumyr/build123d)를 씁니다.
+
+## 배포
+
+배포: 주식회사 이지비아2020 · MIT 라이선스
+
+아이디어 참고: earthtojake/text-to-cad (MIT)
