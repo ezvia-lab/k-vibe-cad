@@ -176,7 +176,7 @@ def set_params(source, changes):
     return data.decode("utf-8")
 
 
-CAD_FILES = ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "시험조각.stl")
+CAD_FILES = ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
 
 
 def material_names():
@@ -843,7 +843,7 @@ def cmd_order(name, count="1", material="PLA", color="", *_):
         sheet += "\n".join(__import__("명령_출력").주문서(name, count, material, color)) + "\n납기:\n"
     except Exception:
         sheet += "재질: (PLA / PETG / ABS)\n색상:\n수량:\n납기:\n"
-    files = [f for f in ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "시험조각.stl")
+    files = [f for f in ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
              if (out / f).exists()]
     files += sorted(f.name for f in out.glob("*.stl") if f.name.startswith(("부품_", "조각_", "핀")))
     sheet += f"첨부: {', '.join(files)}\n"

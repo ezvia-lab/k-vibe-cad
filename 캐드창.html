@@ -328,7 +328,7 @@ const facts = () => {
   if (INFO["시험조각"]) fact("시험 조각", INFO["시험조각"]["크기_mm"].join(" × ") + " mm — 전체를 뽑기 전에 먼저 뽑아 맞춰 보세요");
   for (const t of INFO["알림"] || []) fact("알림", t);
 };
-const NAMES = {"model.stl":"3D 프린트용 (STL)", "model.step":"캐드용 3D (STEP)", "도면.svg":"설계도: 정면·우측면·윗면 (SVG)", "도면_실제크기.svg":"실제 크기 도면 (100%로 인쇄)", "치수도면.svg":"구멍 치수 도면 (SVG)", "도면.dxf":"캐드용 도면 (DXF)", "시험조각.stl":"시험 조각 (STL)"};
+const NAMES = {"model.stl":"3D 프린트용 (STL)", "model.step":"캐드용 3D (STEP)", "도면.svg":"설계도: 정면·우측면·윗면 (SVG)", "도면_실제크기.svg":"실제 크기 도면 (100%로 인쇄)", "치수도면.svg":"구멍 치수 도면 (SVG)", "도면.dxf":"캐드용 도면 (DXF)", "배치도.svg":"배치도: 칸까지 보이는 평면 (SVG)", "배치도.dxf":"캐드용 배치도 (DXF, 실제 치수)", "시험조각.stl":"시험 조각 (STL)"};
 for (const f of FILES) {
   const a = document.createElement("a");
   a.href = "/file/" + encodeURIComponent(f);
@@ -338,7 +338,7 @@ for (const f of FILES) {
 }
 
 // ── 설계도 화면 ──
-const SHEETS = [["도면.svg", "세 방향"], ["치수도면.svg", "구멍 치수"], ["도면_실제크기.svg", "실제 크기"]].filter(([f]) => FILES.includes(f));
+const SHEETS = [["배치도.svg", "배치도"], ["도면.svg", "세 방향"], ["치수도면.svg", "구멍 치수"], ["도면_실제크기.svg", "실제 크기"]].filter(([f]) => FILES.includes(f));
 const paper = $("paper");
 const size = () => paper.style.width = (paper.dataset.real ? "" : $("zoom").value + "%");
 const sheet = (f, b) => {

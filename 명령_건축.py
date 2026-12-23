@@ -211,9 +211,79 @@ def write_svg(shape, params, holes, target):
     target.write_text(svg, encoding="utf-8")
 
 
+def write_plan_svg(plan, target):
+    """배치도 그림. plan은 도우미.주차배치()가 돌려준 것(실제 mm). 그림 단위는 m."""
+    W, H = plan["대지"][0] / 1000, plan["대지"][1] / 1000
+    k = max(W, 0.6 * H) / 315  # 글자·선 굵기를 대지 크기에 맞춘다
+    pad, head = 12 * k, 26 * k
+    parts = [f'<text x="0" y="{-14 * k:.2f}" font-size="{9 * k:.2f}" font-weight="bold">{html.escape(plan.get("제목", "배치도 (참고용)"))}</text>',
+             f'<text x="0" y="{-5 * k:.2f}" font-size="{5 * k:.2f}" fill="#444">{html.escape(plan.get("설명", ""))}</text>',
+             f'<rect x="0" y="0" width="{W:.3f}" height="{H:.3f}" fill="#d9d9d9" stroke="#222" stroke-width="{0.5 * k:.3f}"/>']
+    for x, y, w, l, n in plan["묶음"]:
+        x, y, w, l = x / 1000, y / 1000, w / 1000, l / 1000
+        top = H - y - l  # 그림은 위가 0
+        d = "".join(f"M{x + i * w:.3f} {top:.3f}v{l:.3f}" for i in range(n + 1)) + f"M{x:.3f} {top:.3f}h{n * w:.3f}M{x:.3f} {top + l:.3f}h{n * w:.3f}"
+        parts.append(f'<rect x="{x:.3f}" y="{top:.3f}" width="{n * w:.3f}" height="{l:.3f}" fill="#fff"/>'
+                     f'<path d="{d}" stroke="#1a56b0" stroke-width="{max(0.12 * k, 0.03):.3f}" fill="none"/>')
+    bar = max([b for b in (5, 10, 20, 50, 100, 200, 500) if b <= W / 5] or [5])
+    by = H + 8 * k
+    parts.append(f'<path d="M0 {by:.2f}h{bar}M0 {by - 2 * k:.2f}v{4 * k:.2f}M{bar} {by - 2 * k:.2f}v{4 * k:.2f}" stroke="#222" stroke-width="{0.5 * k:.3f}" fill="none"/>'
+                 f'<text x="{bar + 4 * k:.2f}" y="{by + 2 * k:.2f}" font-size="{5 * k:.2f}">{bar}m</text>'
+                 f'<text x="0" y="{by + 10 * k:.2f}" font-size="{4.5 * k:.2f}" fill="#444">'
+                 "회색=차로, 흰 칸=주차칸. 조경·보행로·출입구·장애인 전용 칸 미반영. 안전·허가를 보증하지 않습니다.</text>")
+    vw, vh = max(W, 215 * k) + 2 * pad, H + head + pad + 16 * k
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-pad:.2f} {-head:.2f} {vw:.2f} {vh:.2f}" width="1100" '
+           f'font-family="Malgun Gothic, sans-serif"><rect x="{-pad:.2f}" y="{-head:.2f}" width="{vw:.2f}" height="{vh:.2f}" fill="#fff"/>{"".join(parts)}</svg>')
+    Path(target).write_text(svg, encoding="utf-8")
+
+
+def write_plan_dxf(plan, target):
+    """배치도 캐드 파일. 실제 치수(mm), 레이어는 대지·주차칸."""
+    import ezdxf
+    from ezdxf import units
+    doc = ezdxf.new("R2010")
+    doc.units = units.MM
+    msp = doc.modelspace()
+    doc.layers.add("대지")
+    doc.layers.add("주차칸")
+    W, H = plan["대지"]
+    msp.add_lwpolyline([(0, 0), (W, 0), (W, H), (0, H)], close=True, dxfattribs={"layer": "대지"})
+    for x, y, w, l, n in plan["묶음"]:
+        msp.add_lwpolyline([(x, y), (x + n * w, y), (x + n * w, y + l), (x, y + l)], close=True, dxfattribs={"layer": "주차칸"})
+        for i in range(1, n):
+            msp.add_line((x + i * w, y), (x + i * w, y + l), dxfattribs={"layer": "주차칸"})
+    with tempfile.TemporaryDirectory() as tmp:  # 한글 경로 대비: 영문 임시 폴더에 쓰고 옮긴다
+        doc.saveas(str(Path(tmp) / "d.dxf"))
+        shutil.move(str(Path(tmp) / "d.dxf"), str(target))
+
+
+def plan_notes(out, module, info):
+    """model.py에 plan()이 있으면 배치도.svg·배치도.dxf를 만든다."""
+    plan = module.get("plan") if isinstance(module, dict) else None
+    if not callable(plan):
+        return []
+    notes = []
+    try:
+        data = plan()
+        write_plan_svg(data, out / "배치도.svg")
+        write_plan_dxf(data, out / "배치도.dxf")
+        info["배치도"] = {key: data.get(key) for key in ("대수", "줄수", "한줄칸수")}
+        notes.append(f"배치도: {out / '배치도.svg'} (약 {data.get('대수', 0):,}대, 칸까지 보이는 평면 그림 + 배치도.dxf 실제 치수, 참고용)")
+    except Exception as error:
+        notes.append(f"알림: 배치도를 만들지 못했습니다({type(error).__name__}). build는 계속됩니다.")
+    try:  # plan()을 부르다 생긴 도우미 알림을 전하고 비운다(다음 build로 넘어가지 않게)
+        import 도우미
+        notes += [f"알림: {글}" for 글 in 도우미.알림 if 글 not in info.get("알림", [])]
+        도우미.알림.clear()
+    except Exception:
+        pass
+    return notes
+
+
 def build_hook(out, shape, module, info):
     notes = []
     out = Path(out)
+    notes += plan_notes(out, module, info)
     try:
         write_dxf(shape, out / "도면.dxf")
         notes.append(f"도면 DXF: {out / '도면.dxf'} (정면·우측면·윗면 레이어, mm)")
