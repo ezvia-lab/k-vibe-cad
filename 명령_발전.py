@@ -317,6 +317,26 @@ def cmd_selftest():
             rows.append(("옆면 구멍 찾기", "통과" if 면 == ["앞면", "윗면"] else f"실패 {면}"[:50]))
         except Exception as e:
             rows.append(("옆면 구멍 찾기", f"실패 {type(e).__name__}: {e}"[:50]))
+        try:
+            뒤 = bd.Box(60, 40, 30) - bd.Pos(0, 15, 0) * (bd.Rot(90, 0, 0) * bd.Cylinder(3, 10))
+            면 = [(h[0], getattr(h, "관통", None)) for h in mods["명령_건축"].holes_of(뒤)]
+            rows.append(("뒤에서 뚫은 구멍 = 뒷면", "통과" if 면 == [("뒷면", False)] else f"실패 {면}"[:50]))
+        except Exception as e:
+            rows.append(("뒤에서 뚫은 구멍 = 뒷면", f"실패 {type(e).__name__}: {e}"[:50]))
+        try:
+            import re
+            그림 = kcad.drawing(bd.Box(37, 20, 10), "시험")[0]
+            숫자 = re.findall(r'class="치수"[^>]*>([^<]+)<', 그림)
+            rows.append(("도면 전체 치수 글자", "통과" if 숫자.count("37") >= 2 and "20" in 숫자 and "10" in 숫자 else f"실패 {숫자}"[:50]))
+        except Exception as e:
+            rows.append(("도면 전체 치수 글자", f"실패 {type(e).__name__}: {e}"[:50]))
+        try:
+            긴것 = bd.Box(400, 20, 20)
+            몸, 가로, 세로 = kcad._sheet(kcad.views_of(긴것), (400, 20, 20), "시험", True)
+            장수, _, _, _, 쪽 = kcad.paper_tiles(몸, 가로, 세로, "시험")
+            rows.append(("400mm 실제크기 A4 나누기", "통과" if 1 < 장수 <= 12 and len(쪽) == 장수 and "1/" in 쪽[0] else f"실패 {장수}장"))
+        except Exception as e:
+            rows.append(("400mm 실제크기 A4 나누기", f"실패 {type(e).__name__}: {e}"[:50]))
         bad = []
         for f in [*폴더.glob("*.json"), *(폴더 / "규격").glob("*.json")]:
             try:

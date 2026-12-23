@@ -276,59 +276,242 @@ def cmd_serve(name, port="8770", *_):
     HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
-def drawing(shape, title, real=False):
-    """정면·측면·윗면 도면(SVG)과 종이 크기(mm). 실선은 보이는 선, 점선은 가려진 선, 치수는 전체 크기(mm).
+def _글폭(text, font):
+    """글 한 줄의 폭 어림(그림 좌표). 한글은 글자 크기만큼, 숫자·영문은 0.62배, 점·괄호는 0.35배. 넉넉하게 잡는다."""
+    return sum(font if ord(ch) > 0x2E7F else font * (0.35 if ch in ".,:;()·' " else 0.62) for ch in str(text))
 
-    real=True면 1mm를 1mm로 그린다. 종이에 뽑아 실물에 대 보는 용도라 50mm 자를 함께 넣는다.
-    """
+
+def _치수글(value):
+    """치수 숫자: 소수 한 자리까지, 끝의 .0은 뺀다(40.0 → 40, 12.5 → 12.5)."""
+    return f"{value:.1f}".rstrip("0").rstrip(".")
+
+
+def views_of(shape):
+    """정면·우측면·윗면 투영선. {이름: ([(보임|숨은, [(x, y)…])…], 가로, 세로)}. 좌표는 그 그림의 가운데가 (0, 0).
+    도면.svg와 도면_실제크기.svg가 같이 쓴다(투영은 오래 걸려 한 번만 한다)."""
     box = shape.bounding_box()
     c, size = box.center(), box.size
     far = max(size.X, size.Y, size.Z) * 10
-    gap = max(size.X, size.Y, size.Z) * 0.35
-    font = max(size.X, size.Y, size.Z) * 0.06
-    if real:
-        gap, font = 14, 3.5
-    views = [  # 이름, 보는 방향, 위쪽, 가로 크기, 세로 크기, 칸(x, y)
-        ("정면", (0, -far, 0), (0, 0, 1), size.X, size.Z, 0, 1),
-        ("우측면", (far, 0, 0), (0, 0, 1), size.Y, size.Z, 1, 1),
-        ("윗면", (0, 0, far), (0, 1, 0), size.X, size.Y, 0, 0),
-    ]
-    left = [size.X, size.Y]
-    tall = [size.Y, size.Z]
-    parts = []
-    for label, eye, up, w, h, col, row in views:
-        cx = gap + (left[0] + gap if col else 0) + left[col] / 2
-        cy = gap + (tall[0] + gap if row else 0) + tall[row] / 2
-        look = (c.X, c.Y, c.Z)
+    specs = [("정면", (0, -far, 0), (0, 0, 1), size.X, size.Z), ("우측면", (far, 0, 0), (0, 0, 1), size.Y, size.Z),
+             ("윗면", (0, 0, far), (0, 1, 0), size.X, size.Y)]
+    result = {}
+    for label, eye, up, w, h in specs:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            seen, hidden = shape.project_to_viewport((c.X + eye[0], c.Y + eye[1], c.Z + eye[2]), up, look)
-        for edges, dash in ((hidden, ' stroke-dasharray="1.5 1" stroke="#9aa5ad"'), (seen, ' stroke="#17212b"')):
+            seen, hidden = shape.project_to_viewport((c.X + eye[0], c.Y + eye[1], c.Z + eye[2]), up, (c.X, c.Y, c.Z))
+        lines = []
+        for edges, kind in ((hidden, "숨은"), (seen, "보임")):
             for edge in edges:
-                pts = (edge.position_at(i / 40) for i in range(41))
-                line = " ".join(f"{cx + q.X:.2f},{cy - q.Y:.2f}" for q in pts)
-                parts.append(f'<polyline points="{line}"{dash}/>')
-        x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2
-        d, e = y1 + font, x0 - font
-        parts.append(f'<path d="M{x0} {d}H{x1}M{x0} {d - 1}v2M{x1} {d - 1}v2M{e} {y0}V{y1}M{e - 1} {y0}h2M{e - 1} {y1}h2" stroke="#c2410c"/>')
-        parts.append(f'<g fill="#c2410c" stroke="none" text-anchor="middle"><text x="{cx}" y="{d + font * 1.2}">{w:.1f}</text>'
-                     f'<text transform="translate({e - font * 0.4} {cy}) rotate(-90)">{h:.1f}</text></g>')
-        parts.append(f'<text x="{cx}" y="{y0 - font * 0.6}" fill="#17212b" stroke="none" text-anchor="middle">{label}</text>')
-    width, height = sum(left) + gap * 3, sum(tall) + gap * 3
-    if real:  # 맨 아래에 50mm 자. 인쇄물에서 이 선을 재 보면 크기가 맞게 뽑혔는지 알 수 있다
-        y = height + 4
-        ticks = "".join(f"M{gap + i * 10} {y - 2}v2" for i in range(6))
-        parts.append(f'<path d="M{gap} {y}H{gap + 50}{ticks}" stroke="#17212b"/>')
-        parts.append(f'<g fill="#17212b" stroke="none"><text x="{gap + 54}" y="{y}">이 선이 50mm면 실제 크기</text>'
-                     f'<text x="{gap}" y="{y + 7}">{html.escape(title)} · 인쇄: 실제 크기(100%) · 참고용</text></g>')
-        width, height = max(width, 130), height + 16
-        scale = f'width="{width:.1f}mm" height="{height:.1f}mm"'
-    else:
-        parts.append(f'<text x="{width - gap}" y="{gap + size.Y / 2}" fill="#17212b" stroke="none" text-anchor="end">{html.escape(title)} · 단위 mm · 참고용</text>')
-        scale = 'width="900"'
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.1f} {height:.1f}" {scale} '
-            f'font-family="Malgun Gothic, sans-serif" font-size="{font:.1f}" fill="none" stroke-width="{font / 12:.2f}">'
-            f'<rect width="100%" height="100%" fill="#fff"/>{"".join(parts)}</svg>'), (width, height)
+                straight = getattr(edge.geom_type, "name", str(edge.geom_type)).upper() == "LINE"
+                n = 1 if straight else 40
+                lines.append((kind, [(q.X, q.Y) for q in (edge.position_at(i / n) for i in range(n + 1))]))
+        result[label] = (lines, w, h)
+    return result
+
+
+def _sheet(views, size, title, real=False, must=()):
+    """세 방향 그림 + 전체 치수(치수선·보조선·화살표) + 아래 글(제목·전체 크기·꼭 맞아야 하는 치수).
+    돌려주는 것: (SVG 안쪽 글, 가로, 세로). 글자는 그림 칸 밖 여백에만 놓아 외곽선과 겹치지 않게 한다."""
+    X, Y, Z = size
+    font = 3.5 if real else max(X + Y, Y + Z, 1e-6) / 50  # 화면 도면은 900px 폭에서 약 14px
+    arrow, off_h, off_v, eg, eo = 0.85 * font, 2.0 * font, 1.3 * font, 0.3 * font, 0.4 * font
+    gap, pad = 2.0 * font, 1.2 * font
+    ink, dim = "#17212b", "#c2410c"
+    # 이름, 그림 가로·세로, 칸(열, 행), 치수(어느 쪽, 값)
+    plan = [("윗면", X, Y, 0, 0, (("top", X), ("left", Y))),
+            ("정면", X, Z, 0, 1, (("bottom", X), ("left", Z))),
+            ("우측면", Y, Z, 1, 1, (("bottom", Y), ("right", Z)))]
+
+    def short(v):  # 화살표 둘과 틈이 안 들어가면 화살표를 밖에서 안으로
+        return v < 2 * arrow + 0.6 * font
+
+    def beside(v):  # 가로 치수 숫자가 두 보조선 사이에 안 들어가는지
+        return _글폭(_치수글(v), font) + 0.6 * font > v
+
+    def need(label, w, h, dims):  # 그림 둘레에 필요한 여백(왼, 오른, 위, 아래)
+        L = R = T = B = 0.0
+        side_x = side_y = 0.0  # 가운데 맞춘 글·화살표가 그림 폭·높이를 넘는 만큼
+        for side, v in dims:
+            tw = _글폭(_치수글(v), font)
+            out = arrow + 0.6 * font if short(v) else 0.0
+            if side in ("top", "bottom"):
+                side_x = max(side_x, out)
+                if beside(v):  # 숫자가 그림 폭보다 넓으면 치수선 오른쪽 끝 옆에 쓴다
+                    R = max(R, out + 0.3 * font + tw)
+                if side == "top":
+                    T = max(T, off_v + 1.45 * font)
+                else:
+                    B = max(B, off_h + eo)
+            else:
+                side_y = max(side_y, 0.7 * font - h / 2, out)
+                if side == "left":
+                    L = max(L, off_v + eo + 0.3 * font + tw)
+                else:
+                    R = max(R, off_v + eo + 0.3 * font + tw)
+        T = max(T, side_y) + 1.6 * font  # 그림 이름 줄(짧은 세로 치수의 화살표보다 위)
+        side_x = max(side_x, _글폭(label, font) / 2 - w / 2)
+        return max(L, side_x), max(R, side_x), T, max(B, side_y)
+
+    needs = {p[0]: need(p[0], p[1], p[2], p[5]) for p in plan}
+    colL = [max(needs[p[0]][0] for p in plan if p[3] == k) for k in (0, 1)]
+    colR = [max(needs[p[0]][1] for p in plan if p[3] == k) for k in (0, 1)]
+    rowT = [max(needs[p[0]][2] for p in plan if p[4] == k) for k in (0, 1)]
+    rowB = [max(needs[p[0]][3] for p in plan if p[4] == k) for k in (0, 1)]
+    left0 = pad + colL[0]
+    left1 = left0 + X + colR[0] + gap + colL[1]
+    top0 = pad + rowT[0]
+    top1 = top0 + Y + rowB[0] + gap + rowT[1]
+    width = left1 + Y + colR[1] + pad
+    height = top1 + Z + rowB[1] + pad
+
+    parts, texts = [], []
+
+    def arrowhead(x, y, dx, dy):  # 끝(x, y), 화살표가 가리키는 방향(dx, dy)
+        bx, by, s = x - dx * arrow, y - dy * arrow, arrow / 3.2
+        return f"M{x:.3f} {y:.3f}L{bx - dy * s:.3f} {by + dx * s:.3f}L{bx + dy * s:.3f} {by - dx * s:.3f}Z"
+
+    def dimension(a, b, fixed, horizontal, value, text_at):
+        """a~b 구간 치수선(horizontal이면 y=fixed, 아니면 x=fixed). text_at: (x, y, 정렬)."""
+        out = arrow + 0.6 * font if short(value) else 0.0
+        heads = [(a, 1), (b, -1)] if out else [(a, -1), (b, 1)]  # (끝, 화살 방향): 짧으면 밖에서 안으로
+        lo, hi = a - out, b + out
+        if horizontal:
+            line = f"M{lo:.3f} {fixed:.3f}H{hi:.3f}"
+            tips = "".join(arrowhead(t, fixed, sgn, 0) for t, sgn in heads)
+        else:
+            line = f"M{fixed:.3f} {lo:.3f}V{hi:.3f}"
+            tips = "".join(arrowhead(fixed, t, 0, sgn) for t, sgn in heads)
+        parts.append(f'<path d="{line}" stroke="{dim}" stroke-width="{font / 20:.3f}"/><path d="{tips}" fill="{dim}" stroke="none"/>')
+        x, y, anchor = text_at
+        texts.append(f'<text class="치수" x="{x:.3f}" y="{y:.3f}" text-anchor="{anchor}" fill="{dim}">{_치수글(value)}</text>')
+
+    for label, w, h, col, row, dims in plan:
+        x0 = left0 if col == 0 else left1
+        y0 = top0 if row == 0 else top1
+        x1, y1, cx, cy = x0 + w, y0 + h, x0 + w / 2, y0 + h / 2
+        for kind, pts in views[label][0]:
+            style = ' stroke-dasharray="1.5 1" stroke="#9aa5ad"' if kind == "숨은" else f' stroke="{ink}"'
+            line = " ".join(f"{cx + px:.3f},{cy - py:.3f}" for px, py in pts)
+            parts.append(f'<polyline points="{line}"{style}/>')
+        ext = []  # 보조선
+        top_used = max([0.0] + [arrow + 0.6 * font for side, v in dims if side in ("left", "right") and short(v)])
+        for side, v in dims:
+            out = arrow + 0.6 * font if short(v) else 0.0
+            if side in ("top", "bottom"):
+                d = y0 - off_v if side == "top" else y1 + off_h
+                sgn = -1 if side == "top" else 1
+                start = y0 - eg if side == "top" else y1 + eg
+                ext.append(f"M{x0:.3f} {start:.3f}V{d + sgn * eo:.3f}M{x1:.3f} {start:.3f}V{d + sgn * eo:.3f}")
+                at = (x1 + out + 0.3 * font, d + 0.35 * font, "start") if beside(v) else (cx, d - 0.35 * font, "middle")
+                dimension(x0, x1, d, True, v, at)
+                if side == "top":
+                    top_used = max(top_used, off_v + 1.45 * font)
+            elif side == "left":
+                d = x0 - off_v
+                ext.append(f"M{x0 - eg:.3f} {y0:.3f}H{d - eo:.3f}M{x0 - eg:.3f} {y1:.3f}H{d - eo:.3f}")
+                dimension(y0, y1, d, False, v, (d - eo - 0.3 * font, cy + 0.35 * font, "end"))
+            else:
+                d = x1 + off_v
+                ext.append(f"M{x1 + eg:.3f} {y0:.3f}H{d + eo:.3f}M{x1 + eg:.3f} {y1:.3f}H{d + eo:.3f}")
+                dimension(y0, y1, d, False, v, (d + eo + 0.3 * font, cy + 0.35 * font, "start"))
+        parts.append(f'<path d="{"".join(ext)}" stroke="{dim}" stroke-width="{font / 25:.3f}"/>')
+        texts.append(f'<text class="그림이름" x="{cx:.3f}" y="{y0 - top_used - 0.5 * font:.3f}" text-anchor="middle" fill="{ink}">{label}</text>')
+
+    # 아래 글: (실제 크기면 50mm 자) 제목·전체 크기·꼭 맞아야 하는 치수
+    y = height
+    if real:  # 인쇄물에서 이 선을 재 보면 크기가 맞게 뽑혔는지 알 수 있다
+        y += 4
+        ticks = "".join(f"M{pad + i * 10} {y - 2}v2" for i in range(6))
+        parts.append(f'<path d="M{pad} {y}H{pad + 50}{ticks}" stroke="{ink}"/>')
+        texts.append(f'<text x="{pad + 54}" y="{y}" fill="{ink}">이 선이 50mm면 실제 크기</text>')
+        width = max(width, pad + 54 + _글폭("이 선이 50mm면 실제 크기", font) + pad)
+        y += 2
+    lines = [f"{title} · 단위 mm · " + ("인쇄: 실제 크기(100%) · " if real else "") + "참고용",
+             f"전체 크기 가로 {_치수글(X)} × 세로 {_치수글(Y)} × 높이 {_치수글(Z)} mm"]
+    for t in lines:
+        y += 1.5 * font
+        texts.append(f'<text x="{pad:.3f}" y="{y:.3f}" fill="{ink}">{html.escape(t)}</text>')
+        width = max(width, pad * 2 + _글폭(t, font))
+    if must:  # model.py의 중요 = [...] 값. 자리를 찾아 그리지 않고 목록으로만 적는다
+        rows = ["꼭 맞아야 하는 치수 (model.py PARAMS 값)"] + [f"{k} = {_치수글(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v}" for k, v in must]
+        box_w = max(_글폭(t, font) for t in rows) + 1.6 * font
+        top = y + 0.8 * font
+        parts.append(f'<rect class="중요" x="{pad:.3f}" y="{top:.3f}" width="{box_w:.3f}" height="{len(rows) * 1.5 * font + 0.8 * font:.3f}" '
+                     f'stroke="{dim}" stroke-width="{font / 15:.3f}" fill="#fff7ed"/>')
+        y = top + 0.2 * font
+        for i, t in enumerate(rows):
+            y += 1.5 * font
+            texts.append(f'<text x="{pad + 0.8 * font:.3f}" y="{y:.3f}" fill="{dim if i else ink}">{html.escape(str(t))}</text>')
+        y += 0.6 * font
+        width = max(width, pad * 2 + box_w)
+    height = y + pad
+    body = (f'<g font-family="Malgun Gothic, sans-serif" font-size="{font:.3f}" fill="none" stroke-width="{font / 12:.3f}">'
+            f'<rect width="{width:.3f}" height="{height:.3f}" fill="#fff"/>{"".join(parts)}<g stroke="none">{"".join(texts)}</g></g>')
+    return body, width, height
+
+
+def drawing(shape, title, real=False, must=(), views=None):
+    """정면·측면·윗면 도면(SVG)과 종이 크기(mm). 실선은 보이는 선, 점선은 가려진 선.
+    각 그림에 전체 치수(정면: 가로·높이, 우측면: 세로·높이, 윗면: 가로·세로)를 치수선으로 적고,
+    must(중요 치수 [(이름, 값)])는 아래 '꼭 맞아야 하는 치수' 칸에 목록으로 적는다.
+    real=True면 1mm를 1mm로 그린다. 종이에 뽑아 실물에 대 보는 용도라 50mm 자를 함께 넣는다.
+    """
+    s = shape.bounding_box().size
+    body, width, height = _sheet(views or views_of(shape), (s.X, s.Y, s.Z), title, real, must)
+    scale = f'width="{width:.1f}mm" height="{height:.1f}mm"' if real else 'width="900"'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.3f} {height:.3f}" {scale}>{body}</svg>'), (width, height)
+
+
+A4_PAGE, PAGE_MARGIN, PAGE_OVERLAP, PAGE_MAX = (210, 297), 5, 10, 12  # A4(mm), 인쇄 안 되는 가장자리, 겹침, 최대 장수
+
+
+def paper_tiles(body, width, height, title):
+    """1:1 도면을 A4 여러 장으로 나눈다. (장수, 열, 행, 가로방향인지, [SVG…]). 장수가 PAGE_MAX를 넘으면 SVG 없이 장수만."""
+    best = None
+    for pw, ph in (A4_PAGE, A4_PAGE[::-1]):  # 세로·가로 방향 중 적게 드는 쪽
+        aw, ah = pw - 2 * PAGE_MARGIN, ph - 2 * PAGE_MARGIN
+        sx, sy = aw - PAGE_OVERLAP, ah - PAGE_OVERLAP
+        cols = 1 if width <= aw else math.ceil((width - aw) / sx) + 1
+        rows = 1 if height <= ah else math.ceil((height - ah) / sy) + 1
+        if best is None or cols * rows < best[0]:
+            best = (cols * rows, pw, ph, cols, rows)
+    total, pw, ph, cols, rows = best
+    landscape = pw > ph
+    if total > PAGE_MAX:
+        return total, cols, rows, landscape, []
+    aw, ah = pw - 2 * PAGE_MARGIN, ph - 2 * PAGE_MARGIN
+    sx, sy = aw - PAGE_OVERLAP, ah - PAGE_OVERLAP
+    full_w, full_h = (cols - 1) * sx + aw, (rows - 1) * sy + ah
+    blue, marks = "#2563eb", []
+
+    def cross(x, y):  # 맞춤 십자: 겹치는 두 장에 똑같이 찍힌다
+        return (f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.5" fill="none" stroke="{blue}" stroke-width="0.25"/>'
+                f'<path d="M{x - 4:.2f} {y:.2f}h8M{x:.2f} {y - 4:.2f}v8" stroke="{blue}" stroke-width="0.25"/>')
+    for i in range(1, cols):  # 세로 이음매(겹침 띠)
+        x = i * sx
+        marks.append(f'<rect x="{x}" y="0" width="{PAGE_OVERLAP}" height="{full_h}" fill="{blue}" fill-opacity="0.07"/>')
+        marks += [cross(x + PAGE_OVERLAP / 2, j * sy + f) for j in range(rows) for f in (25, ah / 2, ah - 25)]
+    for j in range(1, rows):  # 가로 이음매
+        y = j * sy
+        marks.append(f'<rect x="0" y="{y}" width="{full_w}" height="{PAGE_OVERLAP}" fill="{blue}" fill-opacity="0.07"/>')
+        marks += [cross(i * sx + f, y + PAGE_OVERLAP / 2) for i in range(cols) for f in (25, aw / 2, aw - 25)]
+    pages = []
+    for j in range(rows):
+        for i in range(cols):
+            n = j * cols + i + 1
+            tag = f"{n}/{total}, 가로 {i + 1}열 세로 {j + 1}행"
+            note = f"{tag} · {title} · 실제 크기(100%) · 파란 띠 10mm를 겹쳐 십자를 맞춰 붙이기"
+            lw = _글폭(note, 2.6) + 4
+            pages.append(
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {pw} {ph}" width="{pw}mm" height="{ph}mm">'
+                f'<rect width="{pw}" height="{ph}" fill="#fff"/>'
+                f'<svg x="{PAGE_MARGIN}" y="{PAGE_MARGIN}" width="{aw}" height="{ah}" viewBox="{i * sx} {j * sy} {aw} {ah}">{body}{"".join(marks)}</svg>'
+                f'<rect x="{PAGE_MARGIN}" y="{PAGE_MARGIN}" width="{aw}" height="{ah}" fill="none" stroke="#9aa5ad" stroke-width="0.2" stroke-dasharray="2 2"/>'
+                f'<g font-family="Malgun Gothic, sans-serif" font-size="2.6"><rect x="{PAGE_MARGIN + 1}" y="{PAGE_MARGIN + 1}" width="{min(lw, aw - 2):.1f}" height="9" fill="#fff" fill-opacity="0.85"/>'
+                f'<text class="쪽" x="{PAGE_MARGIN + 2}" y="{PAGE_MARGIN + 4.2}" fill="{blue}">{html.escape(note)}</text>'
+                f'<path d="M{PAGE_MARGIN + 2} {PAGE_MARGIN + 7.5}h20M{PAGE_MARGIN + 2} {PAGE_MARGIN + 6.5}v2M{PAGE_MARGIN + 22} {PAGE_MARGIN + 6.5}v2" stroke="#17212b" stroke-width="0.25"/>'
+                f'<text x="{PAGE_MARGIN + 24}" y="{PAGE_MARGIN + 8.4}" fill="#17212b">← 이 선이 20mm면 100%</text></g></svg>')
+    return total, cols, rows, landscape, pages
 
 
 def test_piece(shape, spec):
@@ -448,14 +631,32 @@ def cmd_build(name, *_):
                          f"최대 {info['시험조각']['최대무게_g']} g). 전체를 뽑기 전에 이것부터 뽑아 맞춰 보세요.")
 
     title = f"{name} v{number}"
-    (out / "도면.svg").write_text(drawing(shape, title)[0], encoding="utf-8")
-    paper, sheet = drawing(shape, title, real=True)
+    names, par = module.get("중요") or [], module.get("PARAMS") or {}
+    must = [(str(k), par[k]) for k in ([names] if isinstance(names, str) else names) if k in par]  # 꼭 맞아야 하는 치수
+    views, s = views_of(shape), shape.bounding_box().size  # 투영은 한 번만 해서 두 도면이 같이 쓴다
+    (out / "도면.svg").write_text(drawing(shape, title, must=must, views=views)[0], encoding="utf-8")
+    paper, sheet = drawing(shape, title, real=True, must=must, views=views)
     (out / "도면_실제크기.svg").write_text(paper, encoding="utf-8")
     info["종이도면_mm"] = [round(sheet[0]), round(sheet[1])]
+    for old_page in out.glob("도면_실제크기_*.svg"):  # 같은 버전을 다시 만들 때 남은 장 지우기
+        old_page.unlink()
     fits = min(sheet) <= 200 and max(sheet) <= 287  # A4에서 여백 5mm씩 뺀 크기
+    if fits:
+        how = "A4 한 장에 들어갑니다"
+    else:
+        body, w, h = _sheet(views, (s.X, s.Y, s.Z), title, True, must)
+        total, cols, rows, landscape, pages = paper_tiles(body, w, h, title)
+        info["종이도면_장수"] = total
+        if pages:
+            for n, page in enumerate(pages, 1):
+                (out / f"도면_실제크기_{n}.svg").write_text(page, encoding="utf-8")
+            how = (f"A4보다 커서 A4 {total}장(가로 {cols}열 × 세로 {rows}행{', A4 가로 방향' if landscape else ''})으로도 나눴습니다: "
+                   f"도면_실제크기_1.svg ~ _{total}.svg. 파란 띠(10mm)를 겹쳐 십자를 맞춰 붙이세요")
+        else:
+            how = (f"A4로 나누면 {total}장이 들어 종이로 뽑기엔 너무 큽니다(나눈 장은 만들지 않았습니다). "
+                   f"치수는 {out / '도면.dxf'}를 캐드에서 열어 보세요")
     extra.append(f"실제 크기 도면: {out / '도면_실제크기.svg'} ({info['종이도면_mm'][0]} x {info['종이도면_mm'][1]} mm, "
-                 + ("A4 한 장에 들어갑니다" if fits else "A4보다 큽니다. A3로 뽑거나 '포스터(나눠 찍기)'로 인쇄하세요")
-                 + "). 인쇄할 때 '실제 크기(100%)'를 고르세요.")
+                 + how + ")." + (" 인쇄할 때 '실제 크기(100%)'를 고르세요." if info.get("종이도면_장수", 1) <= PAGE_MAX else ""))
     for hook in HOOKS:  # 하나가 실패해도 build는 끝까지 간다
         try:
             extra += __import__(hook).build_hook(out, shape, module, info) or []

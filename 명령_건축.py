@@ -112,11 +112,31 @@ def cmd_dxf(file="", unit="", *_):
 # ---------------------------------------------------------------- build_hook
 # 구멍 방향 -> (면 이름, 그 면에서 보는 두 좌표 축, 구멍 축). 윗면=위아래로 난 구멍, 앞면=앞뒤, 옆면=좌우
 HOLE_FACES = (("윗면", "xy", "z"), ("앞면", "xz", "y"), ("옆면", "yz", "x"))
+# 한쪽만 뚫린(막힌) 구멍은 뚫린 쪽 면 이름: 구멍 축 -> (작은 쪽, 큰 쪽). 정면은 -Y에서, 우측면은 +X에서 본다.
+HOLE_ENDS = {"z": ("밑면", "윗면"), "y": ("앞면", "뒷면"), "x": ("왼쪽면", "오른쪽면")}
+HOLE_GROUP = {"윗면": "윗면", "밑면": "윗면", "앞면": "앞면", "뒷면": "앞면", "옆면": "옆면", "오른쪽면": "옆면", "왼쪽면": "옆면"}
+HOLE_ORDER = {name: i for i, name in enumerate(("윗면", "밑면", "앞면", "뒷면", "옆면", "오른쪽면", "왼쪽면"))}
+
+
+class Hole(tuple):
+    """(면, 지름, 가로, 세로, 깊이) 그대로 풀어 쓸 수 있는 구멍. .관통 = 양쪽이 다 뚫렸으면 True."""
+    관통 = True
+
+
+def _open_end(shape, along, a, b, u, v, t):
+    """구멍 축 위 t 자리가 빈 곳(재료 밖)이면 True. 알 수 없으면 None."""
+    try:
+        from build123d import Vector
+        p = {along: t, a: u, b: v}
+        return not shape.is_inside(Vector(p["x"], p["y"], p["z"]))
+    except Exception:
+        return None
 
 
 def holes_of(shape):
     """원통 면 중 구멍(안쪽을 향한 면)을 찾아 [(면, 지름, 가로, 세로, 깊이)]. 윗면 구멍이 먼저, 그다음 앞면·옆면.
-    축이 X·Y·Z와 나란하고 한 바퀴가 다 있는 것만 센다(둥글린 모서리·비스듬한 구멍은 빠짐). 위치는 그 면에서 본 모형 좌표."""
+    축이 X·Y·Z와 나란하고 한 바퀴가 다 있는 것만 센다(둥글린 모서리·비스듬한 구멍은 빠짐). 위치는 그 면에서 본 모형 좌표.
+    면: 관통 구멍은 축 이름(윗면=위아래, 앞면=앞뒤, 옆면=좌우), 한쪽만 뚫렸으면 뚫린 쪽(윗면·밑면·앞면·뒷면·오른쪽면·왼쪽면)."""
     groups = {}
     for face in shape.faces():
         if "CYLINDER" not in str(face.geom_type).upper():
@@ -151,11 +171,15 @@ def holes_of(shape):
                 runs[-1] = [runs[-1][0], max(runs[-1][1], hi), runs[-1][2] + area]
             else:
                 runs.append([lo, hi, area])
+        a, b, along = next((ax[0], ax[1], al) for name, ax, al in HOLE_FACES if name == label)
         for lo, hi, area in runs:
             if area / (r * (hi - lo)) >= 2 * math.pi * 0.98:
-                found.append((label, 2 * r, u, v, hi - lo))
-    order = {label: i for i, (label, _, _) in enumerate(HOLE_FACES)}
-    return sorted(found, key=lambda t: (order[t[0]], -t[3], t[2]))
+                up, down = _open_end(shape, along, a, b, u, v, hi + 0.05), _open_end(shape, along, a, b, u, v, lo - 0.05)
+                name = HOLE_ENDS[along][1] if up and down is False else HOLE_ENDS[along][0] if down and up is False else label
+                hole = Hole((name, 2 * r, u, v, hi - lo))
+                hole.관통 = not (up is False or down is False)
+                found.append(hole)
+    return sorted(found, key=lambda t: (HOLE_ORDER[t[0]], -t[3], t[2]))
 
 
 def polylines(edges, ox, oy):
@@ -212,7 +236,7 @@ def write_svg(shape, params, holes, target):
     box = shape.bounding_box()
     c, sz = box.center(), box.size
     views = view_edges(shape)
-    faces = {label for label, *_ in holes}
+    faces = {HOLE_GROUP[label] for label, *_ in holes}
     # 칸: 이름, 보는 방향(정면·우측면·윗면), 그림 두 축, 그 칸에 번호를 다는 구멍 면
     panels = [("윗면", "윗면", "xy", "윗면")] + [(p, v, ax, f) for p, v, ax, f in (("정면", "정면", "xz", "앞면"), ("우측면", "우측면", "yz", "옆면")) if f in faces]
     get = lambda v, k: getattr(v, k.upper())
@@ -237,7 +261,7 @@ def write_svg(shape, params, holes, target):
         for pts in polylines(views[view][0], get(c, ax[0]), get(c, ax[1])):
             parts.append('<polyline points="' + " ".join("%.1f,%.1f" % px(x, y) for x, y in pts) + '" fill="none" stroke="#17212b" stroke-width="1.2"/>')
         for i, (label, d, x, y, _) in enumerate(holes, 1):
-            if label != face:
+            if HOLE_GROUP[label] != face:
                 continue
             cx, cy = px(x, y)
             bx, by = cx + d * s / 2 + badge, cy - d * s / 2 - badge  # 구멍 오른쪽 위에 번호표
@@ -245,16 +269,20 @@ def write_svg(shape, params, holes, target):
                          f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{max(d * s / 2, 1.5):.1f}" fill="none" stroke="#c2410c" stroke-width="1"/>'
                          f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{badge}" fill="#fff" stroke="#c2410c"/>'
                          f'<text x="{bx:.1f}" y="{by + 4:.1f}" text-anchor="middle" font-size="12" fill="#c2410c">{i}</text>')
-        caption = "윗면 · 단위 mm · 참고용" if p == "윗면" else f"{p}({face} 구멍, 가로 {ax[0]}·세로 {ax[1]}) · 단위 mm"
+        both = {"윗면": "윗면·밑면", "앞면": "앞면·뒷면", "옆면": "오른쪽면·왼쪽면"}[face]
+        caption = ("윗면 · 단위 mm · 참고용" + (" · 밑면 구멍도 같은 x·y 자리" if "밑면" in {h[0] for h in holes} else "")) if p == "윗면" \
+            else f"{p}({both} 구멍, 가로 {ax[0]}·세로 {ax[1]}) · 단위 mm"
         parts.append(f'<text x="{ox}" y="{oy + ph + 24}" font-size="12" fill="#555">{caption}</text>')
     right = max([pad + max(w, 200)] + [place[p][0] + get(sz, ax[0]) * s for p, _, ax, _ in panels])
     bottom = max(place[p][1] + get(sz, ax[1]) * s for p, _, ax, _ in panels)
     tx, ty = right + 40, pad + 4
     rows = [("크기(mm)", f"{sz.X:.1f} × {sz.Y:.1f} × {sz.Z:.1f}")] + [(str(k), str(v)) for k, v in params.items()]
     for i, (label, d, x, y, depth) in enumerate(holes, 1):
-        a, b = next(ax for name, ax, _ in HOLE_FACES if name == label)
-        where = f"위치 ({x:.1f}, {y:.1f})" if label == "윗면" else f"위치 {a}={x:.1f}, {b}={y:.1f}"
-        rows.append((f"구멍 {i}", f"{label}, 지름 {d:.2f}, {where}, 깊이 {depth:.1f}"))
+        group = HOLE_GROUP[label]
+        a, b = next(ax for name, ax, _ in HOLE_FACES if name == group)
+        where = f"위치 ({x:.1f}, {y:.1f})" if group == "윗면" else f"위치 {a}={x:.1f}, {b}={y:.1f}"
+        kind = "관통" if getattr(holes[i - 1], "관통", True) else "막힘"
+        rows.append((f"구멍 {i}", f"{label}, 지름 {d:.2f}, {where}, 깊이 {depth:.1f}({kind})"))
     for k, v in rows:
         parts.append(f'<text x="{tx:.0f}" y="{ty + 12}" font-size="13" fill="#17212b">{html.escape(k)}: {html.escape(v)}</text>')
         ty += 20
@@ -376,10 +404,15 @@ def build_hook(out, shape, module, info):
         holes = holes_of(shape)
         write_svg(shape, module.get("PARAMS", {}) if isinstance(module, dict) else {}, holes, out / "치수도면.svg")
         axes = {name: ax for name, ax, _ in HOLE_FACES}
-        info["구멍"] = [{"번호": i, "면": label, "지름_mm": round(d, 2), axes[label][0]: round(x, 1), axes[label][1]: round(y, 1), "깊이_mm": round(depth, 1)}
-                       for i, (label, d, x, y, depth) in enumerate(holes, 1)]
-        side = sum(1 for h in holes if h[0] != "윗면")
-        notes.append(f"치수 도면: {out / '치수도면.svg'} (구멍 {len(holes)}개 번호·지름·위치 표" + (f", 그중 앞면·옆면 {side}개)" if side else ")"))
+        info["구멍"] = [{"번호": i, "면": label, "지름_mm": round(d, 2), axes[HOLE_GROUP[label]][0]: round(x, 1), axes[HOLE_GROUP[label]][1]: round(y, 1),
+                        "깊이_mm": round(depth, 1), "관통": bool(getattr(h, "관통", True))}
+                       for i, h in enumerate(holes, 1) for label, d, x, y, depth in [h]]
+        side = {}
+        for h in holes:
+            if h[0] != "윗면":
+                side[h[0]] = side.get(h[0], 0) + 1
+        notes.append(f"치수 도면: {out / '치수도면.svg'} (구멍 {len(holes)}개 번호·면·지름·위치·깊이 표"
+                     + (", 그중 " + "·".join(f"{k} {n}개" for k, n in side.items()) + ")" if side else ")"))
     except Exception as error:
         notes.append(f"알림: 치수도면.svg를 만들지 못했습니다({type(error).__name__}). build는 계속됩니다.")
     return notes
