@@ -407,6 +407,297 @@ def 주차배치(대지가로, 대지세로, 칸폭=None, 칸길이=None, 차로
     return 결과
 
 
+# ---------------------------------------------------------------- 주차 설계(형식·칸 종류·다각형 대지)
+주차형식 = {90: "직각", 0: "평행", 60: "60도 대향", 45: "45도 대향"}  # 각도 → 규격 사전 '주차장 차로 너비'의 이름
+칸종류 = ("일반형", "확장형", "경형", "장애인 전용")
+
+
+def _가로구간(윤곽, y):
+    """높이 y의 수평선이 다각형 안을 지나는 x 구간들."""
+    xs = sorted(x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+                for (x1, y1), (x2, y2) in zip(윤곽, 윤곽[1:] + 윤곽[:1]) if (y1 > y) != (y2 > y))
+    return [(xs[i], xs[i + 1]) for i in range(0, len(xs) - 1, 2)]
+
+
+def _구간곱(가, 나):
+    return [(max(a, c), min(b, d)) for a, b in 가 for c, d in 나 if min(b, d) > max(a, c)]
+
+
+def _띠구간(윤곽, y0, y1, 틈=0.5):
+    """y0~y1 띠 전체가 다각형 안에 드는 x 구간들(꼭짓점 높이마다 잘라 본다)."""
+    높이 = [y0 + 틈, y1 - 틈] + [h for _, y in 윤곽 if y0 < y < y1 for h in (y - 틈, y + 틈) if y0 < h < y1]
+    구간 = _가로구간(윤곽, 높이[0])
+    for y in 높이[1:]:
+        구간 = _구간곱(구간, _가로구간(윤곽, y))
+    return 구간
+
+
+def _점안(점, 윤곽):
+    x, y = 점
+    안 = False
+    for (x1, y1), (x2, y2) in zip(윤곽, 윤곽[1:] + 윤곽[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            안 = not 안
+    return 안
+
+
+def _가로지름(p, q, r, s):
+    """선분 pq와 rs가 서로 엇갈려 지나는지(끝점 맞닿음 제외)."""
+    방향 = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    d1, d2, d3, d4 = 방향(r, s, p), 방향(r, s, q), 방향(p, q, r), 방향(p, q, s)
+    return d1 * d2 < 0 and d3 * d4 < 0
+
+
+def 칸이안에(꼭짓점, 윤곽, 여유=1.0):
+    """네 꼭짓점 칸(볼록 사각형)이 다각형 안에 모두 드는지. 경계에 맞닿은 것은 안으로 친다."""
+    cx, cy = sum(p[0] for p in 꼭짓점) / 4, sum(p[1] for p in 꼭짓점) / 4
+    줄인 = [(x + (cx - x) * 여유 / max(math.hypot(cx - x, cy - y), 1e-9), y + (cy - y) * 여유 / max(math.hypot(cx - x, cy - y), 1e-9)) for x, y in 꼭짓점]
+    if not all(_점안(p, 윤곽) for p in 줄인):
+        return False
+    x0, x1 = min(p[0] for p in 줄인), max(p[0] for p in 줄인)
+    y0, y1 = min(p[1] for p in 줄인), max(p[1] for p in 줄인)
+    for a, b in zip(윤곽, 윤곽[1:] + 윤곽[:1]):
+        if max(a[0], b[0]) < x0 or min(a[0], b[0]) > x1 or max(a[1], b[1]) < y0 or min(a[1], b[1]) > y1:
+            continue
+        if _점안(a, 줄인) or any(_가로지름(a, b, p, q) for p, q in zip(줄인, 줄인[1:] + 줄인[:1])):
+            return False
+    return True
+
+
+def 다각형넓이(윤곽):
+    return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(윤곽, 윤곽[1:] + 윤곽[:1]))) / 2
+
+
+def 대지윤곽(파일, 단위=None):
+    """DXF에서 가장 넓은 닫힌 선을 대지 윤곽 [(x, y) mm]으로 읽는다. 왼쪽 아래를 (0, 0)으로 옮긴다. 못 읽으면 None."""
+    try:
+        import ezdxf
+        경로 = Path(파일)
+        with tempfile.TemporaryDirectory() as 임시:  # 한글 경로 대비
+            shutil.copy(경로, Path(임시) / "x.dxf")
+            doc = ezdxf.readfile(str(Path(임시) / "x.dxf"))
+        배율 = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "인치": 25.4, "피트": 304.8}.get(단위) if 단위 else None
+        배율 = 배율 or {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0}.get(doc.header.get("$INSUNITS", 0))
+        닫힌 = []
+        for e in doc.modelspace():
+            if e.dxftype() == "LWPOLYLINE" and e.closed:
+                닫힌.append([(p[0], p[1]) for p in e.get_points()])
+            elif e.dxftype() == "POLYLINE" and e.is_closed:
+                닫힌.append([(v.dxf.location[0], v.dxf.location[1]) for v in e.vertices])
+        닫힌 = [점 for 점 in 닫힌 if len(점) >= 3 and 다각형넓이(점) > 0]
+        if not 닫힌:
+            _알려(f"대지 윤곽: {경로.name}에 닫힌 선이 없습니다. 캐드에서 대지 경계를 닫힌 폴리선으로 그려 주세요.")
+            return None
+        점들 = max(닫힌, key=다각형넓이)
+        if 배율 is None:
+            크기 = max(max(p[0] for p in 점들) - min(p[0] for p in 점들), max(p[1] for p in 점들) - min(p[1] for p in 점들))
+            배율 = 1000.0 if 크기 < 5000 else 1.0
+            _알려(f"대지 윤곽: {경로.name}에 단위가 없어 {'m' if 배율 == 1000 else 'mm'}로 봤습니다. 다르면 단위를 알려 주세요.")
+        x0, y0 = min(p[0] for p in 점들), min(p[1] for p in 점들)
+        return [((x - x0) * 배율, (y - y0) * 배율) for x, y in 점들]
+    except Exception as 오류:
+        _알려(f"대지 윤곽: DXF를 읽지 못했습니다({type(오류).__name__}).")
+        return None
+
+
+def _칸치수(각도):
+    """{종류: (폭, 길이)} — 규격 사전에서만 읽는다. 평행은 일반형·경형만 표에 있다."""
+    표 = "평행 주차칸" if 각도 == 0 else "주차칸"
+    치수 = {}
+    for 종류 in (("일반형", "경형") if 각도 == 0 else 칸종류):
+        폭, 길이 = _찾기(표, f"{종류} 폭"), _찾기(표, f"{종류} 길이")
+        if 폭 and 길이:
+            치수[종류] = (폭, 길이)
+    return 치수
+
+
+def _줄쌓기(세로, 깊이, 차로, 차로먼저):
+    """아래부터 [(줄 아래 y, 차로가 '아래'/'위')], [차로 y]. 모든 줄은 차로 하나와 맞닿는다(주차배치와 같은 순서)."""
+    줄, 차로y, y = [], [], 0
+    모듈 = 2 * 깊이 + 차로
+    if 차로먼저:
+        차로y.append(0)
+        y = 차로
+        while y + 모듈 + 깊이 <= 세로:
+            줄 += [(y, "아래"), (y + 깊이, "위")]
+            차로y.append(y + 2 * 깊이)
+            y += 모듈
+        if y + 깊이 <= 세로:
+            줄.append((y, "아래"))
+    else:
+        while y + 모듈 <= 세로:
+            줄 += [(y, "위"), (y + 깊이 + 차로, "아래")]
+            차로y.append(y + 깊이)
+            y += 모듈
+        if y + 깊이 + 차로 <= 세로:
+            줄.append((y, "위"))
+            차로y.append(y + 깊이)
+    return 줄, 차로y
+
+
+def _채우기(윤곽, 가로, 세로, 각도, 치수, 비율, 차로, 구간수, 차로먼저):
+    """한 방향(줄이 x를 따라 놓임)으로 칸을 채운다."""
+    θ = math.radians(각도)
+    sn, cs = math.sin(θ), math.cos(θ)
+    쓰는 = [t for t in 칸종류 if t in 치수 and (t == "일반형" or 비율.get(t, 0) > 0)]
+    if 각도 == 90:
+        깊이칸, 간격 = (lambda w, l: l), (lambda w, l: w)
+    elif 각도 == 0:
+        깊이칸, 간격 = (lambda w, l: w), (lambda w, l: l)
+    else:
+        깊이칸, 간격 = (lambda w, l: l * sn + w * cs), (lambda w, l: w / sn)
+    깊이 = max(깊이칸(*치수[t]) for t in 쓰는)
+    줄, 차로y = _줄쌓기(세로, 깊이, 차로, 차로먼저)
+    구간길이 = (가로 - (구간수 + 1) * 차로) / 구간수
+    if not 줄 or 구간길이 <= 0:
+        return None
+    시작 = [차로 + i * (구간길이 + 차로) for i in range(구간수)]
+    수 = {t: 0 for t in 칸종류}
+    칸들, 줄칸수 = [], []
+
+    def 고르기():
+        총 = sum(수.values()) + 1
+        for t in ("장애인 전용", "확장형", "경형"):
+            if t in 쓰는 and t != "일반형" and 수[t] < math.ceil(비율[t] / 100 * 총 - 1e-9):
+                return t
+        return "일반형"
+
+    def 놓기(x, 종류, 아래, 위쪽):  # x = 칸 왼쪽 끝(사선은 칸의 맨 왼쪽 점)
+        w, l = 치수[종류]
+        if 각도 == 90:
+            점 = [(x, 0), (x + w, 0), (x + w, l), (x, l)]
+        elif 각도 == 0:
+            점 = [(x, 0), (x + l, 0), (x + l, w), (x, w)]
+        else:
+            p0 = x + w * sn
+            점 = [(p0, 0), (p0 + l * cs, l * sn), (p0 + l * cs - w * sn, l * sn + w * cs), (p0 - w * sn, w * cs)]
+        return [(px, 아래 + 깊이 - py if 위쪽 else 아래 + py) for px, py in 점]
+
+    def 폭(종류):  # 줄 방향으로 차지하는 길이(사선은 첫 칸 기준 전체 길이)
+        w, l = 치수[종류]
+        return w if 각도 == 90 else l if 각도 == 0 else w * sn + l * cs
+
+    for 아래, 차로쪽 in 줄:
+        띠 = (아래 - 차로, 아래 + 깊이) if 차로쪽 == "아래" else (아래, 아래 + 깊이 + 차로)
+        구간들 = _띠구간(윤곽, max(띠[0], 0), min(띠[1], 세로))
+        한줄 = 0
+        for a, b in [(max(a, s) + 1, min(b, s + 구간길이) - 1) for s in 시작 for a, b in 구간들]:
+            if b - a <= 0:
+                continue
+            놓인, x, 끝 = [], a, a  # x = 다음 칸이 시작할 자리(사선은 앞 칸과 맞닿는 간격으로 민다)
+            while True:
+                원함 = 고르기()
+                후보 = [원함] + [t for t in sorted(쓰는, key=폭) if t != 원함]
+                if 원함 != "일반형":
+                    후보 = [원함, "일반형"] + [t for t in 후보[1:] if t != "일반형"]
+                골라 = None
+                for t in 후보:
+                    w, l = 치수[t]
+                    왼 = x if not 놓인 or 각도 in (0, 90) else 놓인[-1][1] + w / sn - w * sn
+                    if 왼 + 폭(t) <= b:
+                        골라 = (t, 왼)
+                        break
+                if not 골라:
+                    break
+                t, 왼 = 골라
+                w, l = 치수[t]
+                p0 = 왼 + (w * sn if 각도 not in (0, 90) else 0)  # 사선 칸의 차로 쪽 기준점
+                놓인.append((t, p0 if 각도 not in (0, 90) else 왼))
+                수[t] += 1
+                x = 왼 + 간격(w, l)
+                끝 = 왼 + 폭(t)
+            여유 = (b - 끝) / 2
+            for t, 기준 in 놓인:
+                왼 = 기준 - 치수[t][0] * sn if 각도 not in (0, 90) else 기준
+                칸들.append((t, 놓기(왼 + 여유, t, 아래, 차로쪽 == "위")))
+            한줄 += len(놓인)
+        if 한줄:
+            줄칸수.append(한줄)
+    차로들 = [(0, y, 가로, 차로) for y in 차로y] + [(x - 차로, 0, 차로, 세로) for x in 시작 + [가로]]
+    return {"칸들": 칸들, "차로들": 차로들, "줄수": len(줄칸수), "한줄칸수": max(줄칸수 or [0]), "대수": len(칸들),
+            "종류별": {t: n for t, n in 수.items() if n}, "깊이": 깊이}
+
+
+def 주차설계(대지, 각도=90, 확장형=0, 경형=0, 장애인=0, 차로=None, 출입구=2, 가로지르는차로=None, 방향="자동"):
+    """주차 칸 채우기(참고용). 대지 = (가로, 세로) mm 또는 다각형 [(x, y), …] mm.
+    각도 90=직각, 0=평행, 60·45=사선(대향). 확장형·경형·장애인은 대수에 대한 %(장애인은 '장애인 전용' 칸).
+    칸 치수·차로 너비는 규격 사전(주차장법 시행규칙 제3조·제6조, 현행 조문 확인)에서만 읽는다.
+    차로=None이면 법 최소 너비, 출입구 1이면 '출입구 1개' 너비. 가로지르는차로=None이면 줄 길이 100m마다 하나.
+    방향 '자동'은 줄을 가로·세로로 놓아 보고 많이 들어가는 쪽. 결과는 주차배치()와 같은 키 + 칸들·종류별·윤곽."""
+    다각형 = not (isinstance(대지, (tuple, list)) and len(대지) == 2 and all(isinstance(v, (int, float)) for v in 대지))
+    if 다각형:
+        점들 = [(float(x), float(y)) for x, y in 대지]
+        if len(점들) > 1 and 점들[0] == 점들[-1]:
+            점들 = 점들[:-1]
+        x0, y0 = min(p[0] for p in 점들), min(p[1] for p in 점들)
+        윤곽 = [(x - x0, y - y0) for x, y in 점들]
+    else:
+        윤곽 = [(0.0, 0.0), (float(대지[0]), 0.0), (float(대지[0]), float(대지[1])), (0.0, float(대지[1]))]
+    가로, 세로 = max(p[0] for p in 윤곽), max(p[1] for p in 윤곽)
+    넓이 = 다각형넓이(윤곽) if len(윤곽) >= 3 else 0
+    각도 = int(각도)
+    형식 = 주차형식.get(각도)
+    결과 = {"종류": "주차장", "대지": (가로, 세로), "윤곽": 윤곽 if 다각형 else None, "넓이": 넓이, "방식": 형식 or f"{각도}도",
+          "각도": 각도, "출입구": 출입구, "묶음": [], "칸들": [], "차로들": [], "줄수": 0, "한줄칸수": 0, "대수": 0, "종류별": {},
+          "칸": {}, "칸폭": None, "칸길이": None, "차로": 차로, "줄방향": None, "가로지르는차로": 가로지르는차로}
+    비율 = {"확장형": 확장형 or 0, "경형": 경형 or 0, "장애인 전용": 장애인 or 0}
+    if 형식 is None:
+        _알려(f"주차 설계: {각도}도 주차는 아직 지원하지 않음(직각 90·평행 0·60·45만).")
+    elif 넓이 <= 0:
+        _알려("주차 설계: 대지 윤곽이 올바르지 않습니다(점 3개 이상, 넓이가 있어야 함).")
+    elif sum(비율.values()) > 100:
+        _알려("주차 설계: 칸 종류 비율 합이 100%를 넘습니다. 비율을 줄여 주세요.")
+    else:
+        치수 = _칸치수(각도)
+        for t in ("확장형", "장애인 전용"):
+            if 비율[t] > 0 and t not in 치수:
+                _알려(f"주차 설계: 평행 주차의 {t} 칸 치수는 법 표에 없어 아직 지원하지 않음. {t} 없이 셌습니다.")
+                비율[t] = 0
+        법차로 = _찾기("주차장 차로 너비", f"{형식} 출입구 {'1개' if 출입구 == 1 else '2개 이상'}")
+        if not 차로:
+            차로 = 법차로
+        elif 법차로 and 차로 < 법차로:
+            _알려(f"주차 설계: 차로 {차로 / 1000:g}m는 법 최소 너비 {법차로 / 1000:g}m보다 좁습니다(현행 조문 확인).")
+        if "일반형" in 치수 and 차로:
+            결과.update({"칸": 치수, "칸폭": 치수["일반형"][0], "칸길이": 치수["일반형"][1], "차로": 차로})
+            안들 = []
+            for 줄방향 in (("가로", "세로") if 방향 == "자동" else (방향,)):
+                뒤집기 = 줄방향 == "세로"
+                판 = [(y, x) for x, y in 윤곽] if 뒤집기 else 윤곽
+                길이 = 세로 if 뒤집기 else 가로
+                구간수 = (int(가로지르는차로) if 가로지르는차로 is not None else max(0, round(길이 / 100000) - 1)) + 1
+                for 차로먼저 in (True, False):
+                    안 = _채우기(판, 길이, 가로 if 뒤집기 else 세로, 각도, 치수, 비율, 차로, 구간수, 차로먼저)
+                    if 안:
+                        if 뒤집기:
+                            안["칸들"] = [(t, [(y, x) for x, y in 점]) for t, 점 in 안["칸들"]]
+                            안["차로들"] = [(y, x, h, w) for x, y, w, h in 안["차로들"]]
+                        안.update({"줄방향": 줄방향, "가로지르는차로": 구간수 - 1})
+                        안들.append(안)
+            if 안들:
+                최선 = max(안들, key=lambda 안: 안["대수"])  # 같으면 앞의 것(가로, 차로 먼저)
+                if 다각형:  # 안전 확인: 대지 밖으로 나간 칸은 뺀다
+                    남은 = [(t, 점) for t, 점 in 최선["칸들"] if 칸이안에(점, 윤곽)]
+                    if len(남은) < len(최선["칸들"]):
+                        최선["칸들"] = 남은
+                        최선["종류별"] = {t: n for t in 칸종류 if (n := sum(1 for s, _ in 남은 if s == t))}
+                        최선["대수"] = len(남은)
+                결과.update({k: v for k, v in 최선.items() if k != "깊이"})
+        else:
+            _알려("주차 설계: 규격 사전에서 칸 치수나 차로 너비를 찾지 못했습니다.")
+        if 결과["대수"] == 0 and 형식:
+            _알려(f"주차 설계: 대지 {가로 / 1000:g}m × {세로 / 1000:g}m가 작아 칸을 놓지 못했습니다(0대).")
+        for t in ("확장형", "경형", "장애인 전용"):
+            if 비율[t] > 0 and 결과["대수"] and 결과["종류별"].get(t, 0) < math.ceil(비율[t] / 100 * 결과["대수"] - 1e-9):
+                _알려(f"주차 설계: {t}이 {결과['종류별'].get(t, 0)}대로 목표 {비율[t]:g}%보다 적습니다(자리가 모자람).")
+    종류말 = " · ".join(f"{t} {n:,}" for t, n in 결과["종류별"].items())
+    결과["제목"] = f"주차장 배치도 (참고용) — {결과['방식']} 주차 약 {결과['대수']:,}대"
+    결과["설명"] = (f"대지 {가로 / 1000:g}m × {세로 / 1000:g}m{' 안 다각형' if 다각형 else ''} (약 {넓이 / 1e6:,.0f}㎡) · "
+                + (f"차로 {결과['차로'] / 1000:g}m · " if 결과["차로"] else "")
+                + f"{결과['줄수']}줄 · {종류말 or '0대'}")
+    return 결과
+
+
 # ---------------------------------------------------------------- 겹침 확인
 def 겹침확인(부품들, 틈=0.3):
     """{"이름": 모양}에서 서로 파고든 쌍(겹친 부피)과 틈이 모자란 쌍(거리) 문장 list. 문제없으면 []."""

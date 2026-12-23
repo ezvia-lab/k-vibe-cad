@@ -7,6 +7,7 @@
   python kcad.py build 이름                 # 새 버전(v1, v2 …) 생성. 3D 엔진을 10분간 켜 둬 두 번째부터 빠르다
   python kcad.py feedback 이름 "의견"       # 최신 버전에 의견 기록
   python kcad.py approve 이름 [버전]        # 확정
+  python kcad.py revert 이름 v1             # 예전 버전의 model.py로 되돌리기(지금 것은 .bak로 남김)
   python kcad.py order 이름 [수량 재료 색]  # 확정본으로 주문 묶음(zip)
   python kcad.py diff 이름 [v1 v2]          # 두 버전에서 바뀐 점(기본: 마지막 두 버전)
   python kcad.py spec M4                    # 규격 치수 찾기. "spec 건축"처럼 분야 이름이면 그 분야 전체, "spec 목록"은 전체
@@ -18,6 +19,10 @@
   python kcad.py dxf 파일.dxf               # 건축 평면(DXF) 읽어 면적 알려 주기
   python kcad.py scale 축척 실제mm …        # 축소 모형 치수(얇은 벽은 1.2mm로 보강)
   python kcad.py site 대지 건축 연면적 [주차면적] [용도지역]   # 건폐율·용적률·주차 어림
+  python kcad.py parking 60 40 [60도 확장형 …]   # 주차 대수 계산(평·㎡·꼭짓점·DXF도 됨, "500대"면 필요한 땅)
+  python kcad.py parking 설계 이름 60 40 …  # 주차장 설계 모드: 배치도·3D 모형까지 만든다
+  python kcad.py read 도면.dxf [단위]       # 도면(DXF·SVG) 읽기: 단위·크기·구멍·벽 레이어
+  python kcad.py to3d 이름 도면.dxf [돌출|벽] [두께 3] [축척 100]   # 도면을 3D로(부품은 판, 건물 평면은 벽 모형)
   python kcad.py idea ["의견" | 내보내기]   # 도구에 바라는 점 적기 / 보낼 글 묶기
   python kcad.py review [일수]              # 사용 기록·의견을 모아 개선 후보 정리(주 1회)
   python kcad.py selftest                   # 고친 뒤 예제가 그대로 되는지 확인
@@ -52,7 +57,7 @@ if str(ROOT) not in sys.path:  # model.py에서 "from 도우미 import *"가 되
     sys.path.insert(0, str(ROOT))
 PROJECTS = ROOT / "projects"
 HOOKS = ("도우미", "명령_출력", "명령_건축")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
-EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전")  # 명령을 더 가진 파일
+EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면")  # 명령을 더 가진 파일
 PLA_DENSITY = 1.24  # g/cm3
 WORKER = ROOT / ".worker.json"  # 켜 둔 3D 엔진의 주소(포트·암호)
 IDLE = 600  # 초. 이만큼 일이 없으면 켜 둔 엔진이 스스로 꺼진다
@@ -463,7 +468,7 @@ def cmd_build(name, *_):
 
     note(path, f"v{number} 생성 {info['크기_mm']}")
     if info["조각수"] > 1:
-        print(f"주의: 모델이 {info['조각수']}개 조각으로 나뉘어 있습니다.")
+        print(pieces_line(info["조각수"], callable(module.get("parts")), "주의: "))
     if before:
         print(f"{before['버전']}과 바뀐 점: " + " / ".join(info["바뀐점"]))
     print("\n".join(extra))
@@ -483,6 +488,11 @@ def cmd_diff(name, a="", b="", *_):
     old, new = (json.loads((path / "versions" / v / "info.json").read_text(encoding="utf-8")) for v in (a, b))
     print(f"{a} → {b} 바뀐 점")
     print("\n".join("- " + t for t in changes(old, new)))
+    head = lambda t: t.split(":")[0]  # "여유(어림)", "넘어짐" 같은 줄 머리로 짝짓는다
+    before = {head(t): t for t in old.get("점검", [])}
+    moved = [t for t in new.get("점검", []) if before.get(head(t)) != t]
+    for t in moved:
+        print(f"- 점검 바뀜: {before.get(head(t), '(전에는 없던 줄)')}\n    → {t}")
 
 
 def spec_tables():
@@ -506,11 +516,19 @@ def cmd_spec(*words):
             print(f"[{field}] " + ", ".join(table))
         print(f"\n분야: {counts}. 한 분야만 보려면 `spec 분야이름`, 하나만 찾으려면 `spec M4`.")
         return
+    pyeong = re.fullmatch(r"\s*(\d+(?:\.\d+)?)?\s*평\s*", word)
+    if pyeong:  # 넓이 단위 평: 1평 = 400/121㎡
+        print(f"{float(pyeong[1]):g}평 = {float(pyeong[1]) * 400 / 121:,.2f}㎡ (1평 = 400/121㎡ ≈ 3.3058㎡)" if pyeong[1]
+              else "1평 = 400/121㎡ ≈ 3.3058㎡, 1㎡ ≈ 0.3025평. 넓이를 바꾸려면 `spec 30평`처럼 숫자를 붙이세요.")
+        if not pyeong[1]:
+            return
     squash = lambda s: s.replace(" ", "").lower()
     key, parts = squash(word), [w.lower() for w in word.split()]
     found = [(f, k, v) for f, t in tables.items() for k, v in t.items() if f == word or key in squash(k)]
     if not found:  # 붙여 쓴 말로 안 나오면 낱말이 모두 들어간 것을 찾는다 (예: 베어링 608)
         found = [(f, k, v) for f, t in tables.items() for k, v in t.items() if all(p in squash(k) for p in parts)]
+    if not found and pyeong:
+        return
     if not found:
         print(f"'{word}'은(는) 사전에 없습니다. 실물을 재서 알려 주세요.\n분야: {counts}. `spec 분야이름` 또는 `spec 목록`으로 있는 것을 볼 수 있습니다.")
         return
@@ -556,8 +574,10 @@ def fast_build(name):
 def cmd_worker(*_):
     """엔진을 켜 둔 채 build 요청을 기다린다. 일이 없거나 kcad.py가 바뀌면 스스로 꺼진다."""
     import build123d  # noqa: F401  (미리 켜 두는 것이 목적)
-    me = Path(__file__).resolve()
-    stamp, token = me.stat().st_mtime, secrets.token_hex(16)
+    def tool_stamp():  # kcad.py뿐 아니라 도우미·명령 파일이 바뀌어도 옛 엔진을 끝낸다
+        files = [ROOT / "kcad.py", ROOT / "도우미.py", *ROOT.glob("명령_*.py")]
+        return max((f.stat().st_mtime for f in files if f.exists()), default=0)
+    stamp, token = tool_stamp(), secrets.token_hex(16)
     server = socket.create_server(("127.0.0.1", 0))  # 이 PC 안에서만 받는다
     server.settimeout(IDLE)
     WORKER.write_text(json.dumps({"port": server.getsockname()[1], "token": token}), encoding="utf-8")
@@ -565,7 +585,7 @@ def cmd_worker(*_):
         while True:
             conn, _ = server.accept()
             with conn:
-                if me.stat().st_mtime != stamp:
+                if tool_stamp() != stamp:
                     break  # 도구가 바뀌었으면 옛 엔진은 끝낸다
                 conn.settimeout(5)
                 ask = json.loads(conn.makefile("rb").readline(10000))
@@ -770,8 +790,65 @@ def diagnose(stl, module):
         line = tipping(stl, module.get("LOAD"))
         if line:
             found.append(line)
-    found += holding(module["ARM"]) if "ARM" in module else ["버티는 힘: 힘을 받는 부분이 정해지지 않아 계산하지 않았습니다."]
-    return found
+    if "ARM" not in module:
+        found.append("버티는 힘: 힘을 받는 부분이 정해지지 않아 계산하지 않았습니다.")
+        load = module.get("LOAD")
+        if module.get("MOUNT") and isinstance(load, dict) and load.get("kg"):
+            found.append(f"걸 무게: {load.get('이름', '물건')} {load['kg']:g}kg은 버티는 힘 계산에 쓰지 않았습니다. "
+                         "무게를 받치는 부분을 ARM으로 정하면 계산합니다.")
+        return found
+    arm, notes = arm_values(module["ARM"], module.get("PARAMS", {}))
+    return found + notes + (holding(arm) if arm else [])
+
+
+def arm_values(arm, params):
+    """ARM 값 가운데 PARAMS 이름("두께")으로 적은 것을 지금 PARAMS 숫자로 바꾼다. 쓴 치수 한 줄과 어긋난 곳 알림을 같이 돌려준다."""
+    arm, notes = dict(arm), []
+    numbers = [v for v in params.values() if isinstance(v, (int, float))]
+    for key in ("길이", "폭", "두께", "지름", "kg"):
+        value = arm.get(key)
+        if isinstance(value, str):
+            if not isinstance(params.get(value), (int, float)):
+                return None, [f"버티는 힘: ARM의 {key} 값 '{value}'을(를) PARAMS에서 찾지 못해 계산하지 않았습니다."]
+            arm[key] = params[value]
+        elif (key != "kg" and isinstance(value, (int, float)) and isinstance(params.get(key), (int, float))
+              and params[key] != value and value not in numbers):
+            notes.append(f"확인: ARM의 {key} {value:g}mm가 PARAMS {key} {params[key]:g}mm와 다릅니다. "
+                         f"ARM에 \"{key}\": \"{key}\"처럼 적으면 PARAMS를 따라갑니다.")
+    used = "·".join(f"{k} {arm[k]:g}" for k in ("길이", "폭", "두께", "지름") if isinstance(arm.get(k), (int, float)))
+    notes.append(f"버티는 힘 계산 기준: {used}mm" + (f", {arm['kg']:g}kg" if arm.get("kg") else "") + ".")
+    return arm, notes
+
+
+def pieces_line(count, parted, lead=""):
+    """조각이 여러 개일 때 알림. 부품(parts)으로 나눈 물건이면 그대로 두어도 된다고 알린다."""
+    if parted:
+        return f"모델이 {count}개 조각입니다. 부품을 따로 만드는 물건이라 괜찮습니다(부품_이름.stl로 하나씩 출력)."
+    return f"{lead}모델이 {count}개 조각으로 나뉘어 있습니다. 한 덩어리여야 하면 붙는 곳을 확인하세요."
+
+
+def printer_bed(word):
+    """프린터 이름으로 규격 사전(프린터)에서 출력 범위를 찾는다. 못 찾으면 (None, 알림)."""
+    table = spec_tables()[0].get("프린터", {})
+    squash = lambda s: s.replace(" ", "").replace("-", "").lower()
+    key = squash(word)
+    hits = ([k for k in table if squash(k) == key] or [k for k in table if squash(k).endswith(key)]
+            or [k for k in table if key in squash(k)])
+    if len(hits) != 1:
+        why = f"여러 개({', '.join(hits)})라" if hits else "규격 사전에 없어"
+        return None, f"프린터 '{word}'이(가) {why} 일반 가정용 기준으로 봤습니다. `spec 프린터`로 이름을 확인하세요."
+    size = table[hits[0]]
+    return (hits[0], (size["가로"], size["세로"], size["높이"])), ""
+
+
+def model_printer(model):
+    """model.py의 PRINTER = "이름"을 읽는다(실행하지 않고 글자만 본다)."""
+    with contextlib.suppress(Exception):
+        for node in ast.parse(model.read_text(encoding="utf-8")).body:
+            if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "PRINTER" for t in node.targets)
+                    and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
+                return node.value.value.strip()
+    return ""
 
 
 def wall_line(stl):
@@ -781,7 +858,7 @@ def wall_line(stl):
     return f"벽 두께: 약 {wall:.1f}mm인 곳이 있습니다(1.2mm 이상 권장)."
 
 
-def cmd_check(name, *_):
+def cmd_check(name, *printer):
     path = project(name)
     done = versions(path)
     if not done:
@@ -790,12 +867,20 @@ def cmd_check(name, *_):
     size, area = info["크기_mm"], overhang(done[-1] / "model.stl")
     found = []
     if info["조각수"] > 1:
-        found.append(f"모델이 {info['조각수']}개 조각으로 나뉘어 있습니다.")
+        found.append(pieces_line(info["조각수"], any(done[-1].glob("부품_*.stl"))))
     if "점검" not in info:
         sys.exit("점검 내용이 없는 옛 버전입니다. build를 다시 실행하세요.")
     for line in info["점검"]:
         found.append(wall_line(done[-1] / "model.stl") if "이 화면에서는 생략" in line else line)
-    if any(s > limit for s, limit in zip(sorted(size), (220, 220, 250))):
+    word = " ".join(printer).strip() or model_printer(done[-1] / "model.py")  # check 이름 A1 mini, 또는 model.py의 PRINTER
+    bed, why = printer_bed(word) if word else (None, "")
+    if why:
+        found.append(why)
+    if bed:
+        box = "×".join(f"{v:g}" for v in bed[1])
+        over = any(s > limit for s, limit in zip(sorted(size), sorted(bed[1])))
+        found.append(f"{bed[0]} 출력 범위({box}mm)" + ("를 넘습니다. 나눠서 출력하거나 업체에 확인하세요." if over else " 안에 들어갑니다."))
+    elif any(s > limit for s, limit in zip(sorted(size), (220, 220, 250))):
         found.append("일반 가정용 프린터의 출력 범위(220×220×250mm)를 넘습니다. 나눠서 출력하거나 업체에 확인하세요.")
     if area > 100:
         found.append(f"받침이 필요할 수 있는 면의 넓이는 약 {area / 100:.1f} cm2입니다.")
@@ -815,6 +900,31 @@ def cmd_feedback(name, text="", *_):
     note(path, f"{done[-1].name} 의견: {text}")
     (path / "확정.txt").unlink(missing_ok=True)  # 새 의견이 오면 확정 해제
     print(f"{done[-1].name}에 의견을 기록했습니다. model.py를 고친 뒤 build를 실행하세요.")
+
+
+def cmd_revert(name, version="", *_):
+    """예전 버전의 model.py로 되돌린다. 지금 model.py는 .bak 파일로 남긴다."""
+    path = project(name)
+    names = [d.name for d in versions(path)]
+    have = f"있는 버전: {', '.join(names) or '없음(먼저 build를 실행하세요)'}"
+    if not version:
+        sys.exit(f"되돌릴 버전을 적어 주세요(예: revert {name} v1). {have}")
+    version = version if version.startswith("v") else f"v{version}"
+    source = path / "versions" / version / "model.py"
+    if version not in names or not source.exists():
+        sys.exit(f"버전을 찾을 수 없습니다: {version}. {have}")
+    current = path / "model.py"
+    if current.exists() and current.read_bytes() == source.read_bytes():
+        print(f"지금 model.py가 이미 {version}과 같습니다. 바꾼 것이 없습니다.")
+        return
+    kept = ""
+    if current.exists():
+        kept = f"model_되돌리기전_{datetime.datetime.now():%m%d-%H%M%S}.bak"
+        shutil.copy(current, path / kept)
+    shutil.copy(source, current)
+    note(path, f"{version}의 model.py로 되돌림" + (f"(전 것: {kept})" if kept else ""))
+    print(f"{version}의 model.py로 되돌렸습니다." + (f" 전 것은 {kept}로 남겼습니다." if kept else "")
+          + " build를 실행하면 새 버전으로 만들어집니다.")
 
 
 def cmd_approve(name, version="", *_):
@@ -840,9 +950,9 @@ def cmd_order(name, count="1", material="PLA", color="", *_):
         f"크기: {' x '.join(map(str, info['크기_mm']))} mm ({' x '.join(f'{v / 25.4:.2f}' for v in info['크기_mm'])} inch)\n부피: {info['부피_cm3']} cm3\n"
     )
     try:  # 재료·수량·무게·시간·방향 어림
-        sheet += "\n".join(__import__("명령_출력").주문서(name, count, material, color)) + "\n납기:\n"
+        sheet += "\n".join(__import__("명령_출력").주문서(name, count, material, color)) + "\n납기: (직접 적어 주세요)\n"
     except Exception:
-        sheet += "재질: (PLA / PETG / ABS)\n색상:\n수량:\n납기:\n"
+        sheet += "재질: (PLA / PETG / ABS)\n색상:\n수량:\n납기: (직접 적어 주세요)\n"
     files = [f for f in ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
              if (out / f).exists()]
     files += sorted(f.name for f in out.glob("*.stl") if f.name.startswith(("부품_", "조각_", "핀")))

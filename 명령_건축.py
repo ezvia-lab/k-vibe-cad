@@ -211,14 +211,27 @@ def write_svg(shape, params, holes, target):
     target.write_text(svg, encoding="utf-8")
 
 
+SLOT_COLORS = {"일반형": "#ffffff", "확장형": "#cfe2ff", "경형": "#fff1b8", "장애인 전용": "#7fb2f0"}  # 배치도 칸 색
+
+
 def write_plan_svg(plan, target):
-    """배치도 그림. plan은 도우미.주차배치()가 돌려준 것(실제 mm). 그림 단위는 m."""
+    """배치도 그림. plan은 도우미.주차배치()·주차설계()가 돌려준 것(실제 mm). 그림 단위는 m."""
     W, H = plan["대지"][0] / 1000, plan["대지"][1] / 1000
     k = max(W, 0.6 * H) / 315  # 글자·선 굵기를 대지 크기에 맞춘다
     pad, head = 12 * k, 26 * k
+    stroke = f'stroke="#1a56b0" stroke-width="{max(0.12 * k, 0.03):.3f}"'
+    outline, slots = plan.get("윤곽"), plan.get("칸들") or []
     parts = [f'<text x="0" y="{-14 * k:.2f}" font-size="{9 * k:.2f}" font-weight="bold">{html.escape(plan.get("제목", "배치도 (참고용)"))}</text>',
-             f'<text x="0" y="{-5 * k:.2f}" font-size="{5 * k:.2f}" fill="#444">{html.escape(plan.get("설명", ""))}</text>',
-             f'<rect x="0" y="0" width="{W:.3f}" height="{H:.3f}" fill="#d9d9d9" stroke="#222" stroke-width="{0.5 * k:.3f}"/>']
+             f'<text x="0" y="{-5 * k:.2f}" font-size="{5 * k:.2f}" fill="#444">{html.escape(plan.get("설명", ""))}</text>']
+    if outline:  # 다각형 대지: 둘레 상자는 옅게, 대지는 회색
+        parts.append(f'<rect x="0" y="0" width="{W:.3f}" height="{H:.3f}" fill="none" stroke="#bbb" stroke-dasharray="{2 * k:.2f}" stroke-width="{0.2 * k:.3f}"/>'
+                     f'<polygon points="{" ".join(f"{x / 1000:.3f},{H - y / 1000:.3f}" for x, y in outline)}" fill="#d9d9d9" stroke="#222" stroke-width="{0.5 * k:.3f}"/>')
+    else:
+        parts.append(f'<rect x="0" y="0" width="{W:.3f}" height="{H:.3f}" fill="#d9d9d9" stroke="#222" stroke-width="{0.5 * k:.3f}"/>')
+    for kind, color in SLOT_COLORS.items():  # 칸 종류마다 path 하나(칸 하나 = M…Z 하나)
+        d = "".join("M" + "L".join(f"{x / 1000:.3f} {H - y / 1000:.3f}" for x, y in pts) + "Z" for t, pts in slots if t == kind)
+        if d:
+            parts.append(f'<path class="칸 {kind}" d="{d}" fill="{color}" {stroke}/>')
     for x, y, w, l, n in plan["묶음"]:
         x, y, w, l = x / 1000, y / 1000, w / 1000, l / 1000
         top = H - y - l  # 그림은 위가 0
@@ -230,8 +243,19 @@ def write_plan_svg(plan, target):
     parts.append(f'<path d="M0 {by:.2f}h{bar}M0 {by - 2 * k:.2f}v{4 * k:.2f}M{bar} {by - 2 * k:.2f}v{4 * k:.2f}" stroke="#222" stroke-width="{0.5 * k:.3f}" fill="none"/>'
                  f'<text x="{bar + 4 * k:.2f}" y="{by + 2 * k:.2f}" font-size="{5 * k:.2f}">{bar}m</text>'
                  f'<text x="0" y="{by + 10 * k:.2f}" font-size="{4.5 * k:.2f}" fill="#444">'
-                 "회색=차로, 흰 칸=주차칸. 조경·보행로·출입구·장애인 전용 칸 미반영. 안전·허가를 보증하지 않습니다.</text>")
-    vw, vh = max(W, 215 * k) + 2 * pad, H + head + pad + 16 * k
+                 + ("회색=차로·빈 땅, 칸 색=종류(아래). 조경·보행로·출입구·기둥·경사로 미반영. 안전·허가를 보증하지 않습니다.</text>" if slots else
+                    "회색=차로, 흰 칸=주차칸. 조경·보행로·출입구·장애인 전용 칸 미반영. 안전·허가를 보증하지 않습니다.</text>"))
+    extra = 0
+    if slots:  # 범례: 색 · 종류 · 대수
+        counts = Counter(t for t, _ in slots)
+        lx = 0
+        for kind, color in SLOT_COLORS.items():
+            if counts[kind]:
+                parts.append(f'<rect x="{lx:.2f}" y="{by + 14 * k:.2f}" width="{5 * k:.2f}" height="{3.5 * k:.2f}" fill="{color}" {stroke}/>'
+                             f'<text x="{lx + 6.5 * k:.2f}" y="{by + 17.3 * k:.2f}" font-size="{4.5 * k:.2f}">{kind} {counts[kind]:,}대</text>')
+                lx += (12 + 4.6 * (len(kind) + 1) + 2.6 * len(f"{counts[kind]:,}")) * k  # 한글 1자 ≈ 글자 크기
+        extra = 9 * k
+    vw, vh = max(W, 215 * k) + 2 * pad, H + head + pad + 16 * k + extra
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-pad:.2f} {-head:.2f} {vw:.2f} {vh:.2f}" width="1100" '
            f'font-family="Malgun Gothic, sans-serif"><rect x="{-pad:.2f}" y="{-head:.2f}" width="{vw:.2f}" height="{vh:.2f}" fill="#fff"/>{"".join(parts)}</svg>')
     Path(target).write_text(svg, encoding="utf-8")
@@ -247,7 +271,12 @@ def write_plan_dxf(plan, target):
     doc.layers.add("대지")
     doc.layers.add("주차칸")
     W, H = plan["대지"]
-    msp.add_lwpolyline([(0, 0), (W, 0), (W, H), (0, H)], close=True, dxfattribs={"layer": "대지"})
+    msp.add_lwpolyline(plan.get("윤곽") or [(0, 0), (W, 0), (W, H), (0, H)], close=True, dxfattribs={"layer": "대지"})
+    for kind, pts in plan.get("칸들") or []:  # 칸 종류마다 레이어(주차칸_확장형 …)
+        layer = "주차칸_" + kind.replace(" ", "")
+        if layer not in doc.layers:
+            doc.layers.add(layer)
+        msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": layer})
     for x, y, w, l, n in plan["묶음"]:
         msp.add_lwpolyline([(x, y), (x + n * w, y), (x + n * w, y + l), (x, y + l)], close=True, dxfattribs={"layer": "주차칸"})
         for i in range(1, n):
@@ -267,8 +296,9 @@ def plan_notes(out, module, info):
         data = plan()
         write_plan_svg(data, out / "배치도.svg")
         write_plan_dxf(data, out / "배치도.dxf")
-        info["배치도"] = {key: data.get(key) for key in ("대수", "줄수", "한줄칸수")}
-        notes.append(f"배치도: {out / '배치도.svg'} (약 {data.get('대수', 0):,}대, 칸까지 보이는 평면 그림 + 배치도.dxf 실제 치수, 참고용)")
+        info["배치도"] = {key: data.get(key) for key in ("대수", "줄수", "한줄칸수", "방식", "종류별") if key in data}
+        kinds = " · ".join(f"{t} {n:,}" for t, n in (data.get("종류별") or {}).items())
+        notes.append(f"배치도: {out / '배치도.svg'} (약 {data.get('대수', 0):,}대{' — ' + kinds if kinds else ''}, 칸까지 보이는 평면 그림 + 배치도.dxf 실제 치수, 참고용)")
     except Exception as error:
         notes.append(f"알림: 배치도를 만들지 못했습니다({type(error).__name__}). build는 계속됩니다.")
     try:  # plan()을 부르다 생긴 도우미 알림을 전하고 비운다(다음 build로 넘어가지 않게)
