@@ -357,7 +357,7 @@ def changes(old, new):
 
 
 def web_link(where):
-    """연결.json에 웹 주소가 있으면 어디서 눌렀는지 표시를 붙여 돌려준다. 비어 있으면 아무것도 안 보인다."""
+    """연결.json에 웹 주소가 있으면 어디서 눌렀는지 표시를 붙여 돌려준다. 비어 있으면 빈 글(=개발 중 안내만 보인다)."""
     try:
         url = str(json.loads((ROOT / "연결.json").read_text(encoding="utf-8")).get("웹주소", "")).strip()
     except (OSError, ValueError, AttributeError):
@@ -378,7 +378,8 @@ def render(template, title, info, out, extra=None):
         "__CHECKS__": "".join(f"<li>{html.escape(t)}</li>" for t in info["점검"]),
         "__CHANGES__": "".join(f"<li>{html.escape(t)}</li>" for t in info["바뀐점"]),
         "__NOTICE__": html.escape(REFERENCE_ONLY),
-        "__WEB__": f'<a class="chip" href="{html.escape(web)}" target="_blank" rel="noopener">웹에서 고치고 출력 맡기기</a>' if web else "",
+        "__WEB__": f'<a class="chip" href="{html.escape(web)}" target="_blank" rel="noopener">웹에서 고치고 출력 맡기기</a>' if web
+        else '<span class="chip" title="웹 화면에서 치수를 고치고 출력을 맡기는 기능을 만들고 있습니다. 준비되면 이 자리가 링크로 바뀝니다.">웹에서 고치고 출력 맡기기 · 개발 중</span>',
         "__MATERIALS__": "".join(f"<li>{html.escape(t)}</li>" for t in MATERIALS),
         "__STL__": base64.b64encode((out / "model.stl").read_bytes()).decode(),
         **(extra or {}),
@@ -467,8 +468,7 @@ def cmd_build(name, *_):
         print(f"{before['버전']}과 바뀐 점: " + " / ".join(info["바뀐점"]))
     print("\n".join(extra))
     print(f"v{number}: {out / 'preview.html'}")
-    if web_link("build"):
-        print(f"웹에서 고치고 출력 맡기기: {web_link('build')}")
+    print(f"웹에서 고치고 출력 맡기기: {web_link('build') or '개발 중입니다(준비되면 이 자리에 주소가 나옵니다)'}")
 
 
 def cmd_diff(name, a="", b="", *_):
