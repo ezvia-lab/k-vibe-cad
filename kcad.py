@@ -23,6 +23,8 @@
   python kcad.py parking 설계 이름 60 40 …  # 주차장 설계 모드: 배치도·3D 모형까지 만든다
   python kcad.py read 도면.dxf [단위]       # 도면(DXF·SVG) 읽기: 단위·크기·구멍·벽 레이어
   python kcad.py to3d 이름 도면.dxf [돌출|벽] [두께 3] [축척 100]   # 도면을 3D로(부품은 판, 건물 평면은 벽 모형)
+  python kcad.py render 이름 [앞|비스듬히|밑 …] [색]   # 3D를 그림자까지 있는 사진(PNG)으로. 이름 자리에 파일.stl도 됨
+  python kcad.py relief 이름 그림.png [가로 40] [높이 1.2] [자리 x,y] [밑면] [메달]   # 로고·글자 그림을 볼록하게 새기기
   python kcad.py idea ["의견" | 내보내기]   # 도구에 바라는 점 적기 / 보낼 글 묶기
   python kcad.py review [일수]              # 사용 기록·의견을 모아 개선 후보 정리(주 1회)
   python kcad.py selftest                   # 고친 뒤 예제가 그대로 되는지 확인
@@ -57,7 +59,7 @@ if str(ROOT) not in sys.path:  # model.py에서 "from 도우미 import *"가 되
     sys.path.insert(0, str(ROOT))
 PROJECTS = ROOT / "projects"
 HOOKS = ("도우미", "명령_출력", "명령_건축")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
-EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면")  # 명령을 더 가진 파일
+EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림")  # 명령을 더 가진 파일
 PLA_DENSITY = 1.24  # g/cm3
 WORKER = ROOT / ".worker.json"  # 켜 둔 3D 엔진의 주소(포트·암호)
 IDLE = 600  # 초. 이만큼 일이 없으면 켜 둔 엔진이 스스로 꺼진다
