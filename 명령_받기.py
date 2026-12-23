@@ -27,7 +27,7 @@ REF = "※ 참고용이며 안전을 보증하지 않습니다."
 사진크기 = 1200  # 사진 한 변(픽셀). 자체시험에서는 작게 줄인다
 단위 = {"mm": 1.0, "밀리": 1.0, "cm": 10.0, "센치": 10.0, "m": 1000.0, "미터": 1000.0,
       "인치": 25.4, "inch": 25.4, "in": 25.4, "피트": 304.8, "ft": 304.8}
-받는말 = "OBJ · GLB/glTF · PLY · 3MF · STL · CSV(숫자표)"
+받는말 = "OBJ · GLB/glTF · PLY · 3MF · STL · CSV(숫자표) · 그것들이 든 zip"
 
 STUB = '''import shutil
 import tempfile
@@ -797,6 +797,69 @@ def 넘어짐줄(V):
     return f"넘어짐: 무게중심이 바닥 면 안에 있고, 약 {각:.0f}도 기울면 넘어갑니다(속을 꽉 채운 것으로 계산)."
 
 
+def 얇은벽(V, 한계=1.2, 표본=500):
+    """받은 모양의 벽 두께 간이 점검. 겉면에서 안쪽으로 선을 쏴 마주 보는 면까지의 거리를 잰다.
+    (가장 얇은 곳 mm 또는 None, 잰 곳 수, 한계보다 얇게 나온 곳 수). 겉면 일부만 재므로 좁은 곳을 놓칠 수 있다."""
+    np = _np()
+    A, B, C = V[:, 0], V[:, 1], V[:, 2]
+    u, v = B - A, C - A
+    n = np.cross(u, v)
+    길 = np.linalg.norm(n, axis=1)
+    좋음 = 길 > 1e-12
+    if 좋음.sum() < 4:
+        return None, 0, 0
+    A, B, C, u, v, n, 길 = A[좋음], B[좋음], C[좋음], u[좋음], v[좋음], n[좋음], 길[좋음]
+    n = n / 길[:, None]
+    중심 = (A + B + C) / 3
+    넓이 = 길 / 2
+    rng = np.random.default_rng(0)
+    고름 = rng.choice(len(A), size=min(표본, len(A)), replace=False, p=넓이 / 넓이.sum())
+    잰 = 얇 = 0
+    최소 = None
+    for i in 고름:
+        d = -n[i]
+        c = np.nonzero(n @ n[i] < -0.8)[0]  # 마주 보는 면만. 뾰족한 모서리를 벽으로 착각하지 않게
+        if len(c) == 0:
+            continue
+        o = 중심[i] + d * 1e-4
+        h = np.cross(d, v[c])
+        det = np.einsum("ij,ij->i", u[c], h)
+        ok = np.abs(det) > 1e-12
+        if not ok.any():
+            continue
+        c, h, det = c[ok], h[ok], det[ok]
+        s = o - A[c]
+        x = np.einsum("ij,ij->i", s, h) / det
+        q = np.cross(s, u[c])
+        y = (q @ d) / det
+        t = np.einsum("ij,ij->i", v[c], q) / det
+        맞음 = (x >= 0) & (y >= 0) & (x + y <= 1) & (t > 0.01)
+        if not 맞음.any():
+            continue
+        첫 = float(t[맞음].min())
+        잰 += 1
+        if 첫 < 한계 - 0.01:
+            얇 += 1
+        if 최소 is None or 첫 < 최소:
+            최소 = 첫
+    return 최소, 잰, 얇
+
+
+def 벽줄(V):
+    """info 점검에 넣을 벽 두께 한 줄. 재지 못하면 예전 안내 문장."""
+    옛 = "벽 두께: 받은 모양은 자동으로 재지 못했습니다. 얇은 곳(1.2mm 미만)은 슬라이서 미리보기로 확인하세요."
+    try:
+        최소, 잰, 얇 = 얇은벽(V)
+    except Exception:
+        return 옛
+    if not 잰:
+        return 옛
+    if 얇 == 0:
+        return f"벽 두께: 겉면 {잰}곳을 재 보니 1.2mm보다 얇은 곳을 찾지 못했습니다(가장 얇게 잰 곳 약 {최소:.1f}mm, 간이 점검이라 좁은 곳은 놓칠 수 있음)."
+    return (f"벽 두께: 겉면 {잰}곳 중 {얇}곳이 1.2mm보다 얇습니다(가장 얇은 곳 약 {최소:.2f}mm). "
+            "얇은 부분은 출력이 안 되거나 부러질 수 있으니 슬라이서 미리보기로 확인하고, 필요하면 만든 곳에서 벽을 두껍게 다시 받으세요.")
+
+
 # ───────────────────────── 명령 ─────────────────────────
 
 def 설명():
@@ -808,7 +871,7 @@ def 설명():
             "  세우기/그대로: 위쪽이 Y인 파일은 자동으로 세운다(GLB). 거꾸로면 `그대로`, 누워 있으면 `세우기`\n"
             "  받침: 바닥에 3mm 받침판을 붙임\n"
             "  반지름/높이격자: 숫자표(CSV)의 뜻. 한 줄 3칸(x,y,z)이면 말 안 해도 됨\n"
-            "얼굴·캐릭터·조각처럼 복잡한 모양은 전문 3D AI로 만들고, 그 결과(GLB·OBJ·숫자표)를 이 명령으로 받는 것을 권한다.\n"
+            "얼굴·캐릭터·조각처럼 복잡한 모양은 전문 3D AI로 만들고, 그 결과(GLB·OBJ·숫자표·zip 묶음)를 이 명령으로 받는 것을 권한다.\n"
             "받은 파일은 쓸 수 있는 조건(저작권·이용 조건)을 만든 곳에서 확인하세요.")
 
 
@@ -817,7 +880,6 @@ def 설명():
          ".dxf": "DXF는 평면 도면입니다. `read 파일.dxf`와 `to3d`를 쓰세요.",
          ".step": "STEP은 `open 이름 파일.step`으로 여세요(정확한 치수가 살아 있는 캐드 파일).",
          ".stp": "STEP은 `open 이름 파일.stp`로 여세요(정확한 치수가 살아 있는 캐드 파일).",
-         ".zip": "압축 파일입니다. 풀어서 안의 .glb·.obj·.3mf 파일을 지정해 주세요.",
          ".blend": "블렌더 파일(.blend)은 열지 못합니다. 블렌더에서 GLB나 OBJ·STL로 내보내(Export) 주세요.",
          ".usdz": "USDZ는 열지 못합니다. 만든 곳에서 GLB나 OBJ로 다시 내려받아 주세요.",
          ".3ds": "3DS는 열지 못합니다. OBJ나 GLB로 다시 내보내 주세요.",
@@ -857,10 +919,64 @@ def 옵션읽기(남은):
     return o
 
 
+묶음순서 = (".glb", ".gltf", ".3mf", ".obj", ".ply", ".stl")
+묶음최대 = 1500 * 1024 * 1024  # 압축을 풀었을 때 전체 한도(압축 폭탄 방지)
+
+
+def 묶음풀기(경로, 임시, 알림):
+    """zip 안에서 3D 파일 하나를 골라 임시 폴더에 풀고 그 경로를 돌려준다. 안전하지 않은 이름은 건너뛴다."""
+    try:
+        z = zipfile.ZipFile(경로)
+    except (zipfile.BadZipFile, OSError):
+        raise 거절("zip 파일이 깨졌거나 zip이 아닙니다. 만든 곳에서 다시 내려받아 주세요.")
+    with z:
+        후보 = []
+        합 = 0
+        for m in z.infolist():
+            이 = m.filename.replace("\\", "/")
+            if m.is_dir() or "__MACOSX" in 이.split("/") or 이.startswith("/") or ".." in 이.split("/") or re.match(r"^[A-Za-z]:", 이):
+                continue
+            합 += m.file_size
+            if m.file_size > 최대파일:
+                continue
+            확 = Path(이).suffix.lower()
+            if 확 in 묶음순서 and not Path(이).name.startswith("."):
+                후보.append((묶음순서.index(확), -m.file_size, 이, m))
+        if 합 > 묶음최대:
+            raise 거절(f"zip 안의 파일이 너무 큽니다(풀면 {합 // 1048576}MB). 모양 파일 하나만 따로 내려받아 주세요.")
+        if not 후보:
+            raise 거절(f"zip 안에서 3D 파일을 찾지 못했습니다. 받을 수 있는 것: {받는말}.\n만든 곳에서 GLB나 OBJ로 내보내(Export) 달라고 하면 됩니다.")
+        후보.sort(key=lambda x: (x[0], x[1], x[2]))
+        _, _, 이름, m = 후보[0]
+        나머지 = [c[2] for c in 후보[1:]]
+        알림.append(f"zip 안에서 '{이름}'을 골랐습니다." + (f" 다른 3D 파일 {len(나머지)}개({', '.join(나머지[:3])}{' …' if len(나머지) > 3 else ''})는 쓰지 않았습니다. 다른 것을 받으려면 따로 풀어 지정하세요." if 나머지 else ""))
+        폴더 = Path(임시)
+        대상 = 폴더 / Path(이름).name
+        with z.open(m) as 원, open(대상, "wb") as 쓰기:
+            shutil.copyfileobj(원, 쓰기, 1 << 20)
+        if 대상.suffix.lower() == ".gltf":  # 같은 폴더의 .bin·그림 조각도 함께 푼다
+            위 = Path(이름).parent
+            for c in z.infolist():
+                cn = c.filename.replace("\\", "/")
+                if c.is_dir() or c.file_size > 최대파일 or ".." in cn.split("/"):
+                    continue
+                if Path(cn).parent == 위 and Path(cn).suffix.lower() == ".bin" and not (폴더 / Path(cn).name).exists():
+                    with z.open(c) as 원, open(폴더 / Path(cn).name, "wb") as 쓰기:
+                        shutil.copyfileobj(원, 쓰기, 1 << 20)
+        return 대상
+
+
 def 파일읽기(경로, 옵션, 알림):
     """(삼각형 배열, 메타) — 모르는 파일은 거절."""
     np = _np()
     확장 = 경로.suffix.lower()
+    if 확장 == ".zip":
+        if not 경로.is_file():
+            raise 거절(f"파일이 없습니다: {경로}")
+        if 경로.stat().st_size > 최대파일:
+            raise 거절(f"파일이 너무 큽니다({경로.stat().st_size // 1048576}MB). {최대파일 // 1048576}MB 이하로 줄여서 다시 받아 주세요.")
+        with tempfile.TemporaryDirectory() as 임시:
+            return 파일읽기(묶음풀기(경로, 임시, 알림), 옵션, 알림)
     if 확장 in 막힌형식:
         raise 거절(막힌형식[확장])
     if 확장 not in (".obj", ".glb", ".gltf", ".ply", ".3mf", ".stl", ".csv", ".txt", ".tsv"):
@@ -957,7 +1073,7 @@ def cmd_take(이름="", 파일="", *옵션):
             pass
         if 줄:
             점검.append(줄)
-        점검.append("벽 두께: 받은 모양은 자동으로 재지 않습니다. 얇은 곳(1.2mm 미만)은 슬라이서 미리보기로 확인하세요.")
+        점검.append(벽줄(정리됨))
         점검.append("받은 모양입니다: 안쪽 구조·강도는 모릅니다. 힘을 받는 부품이면 시험 출력으로 확인하세요. " + REF)
         info = {
             "버전": "v1",
@@ -1179,10 +1295,33 @@ def 자체시험():
         js += b" " * (-len(js) % 4)
         드라코.write_bytes(b"glTF" + struct.pack("<II", 2, 20 + len(js)) + struct.pack("<I4s", len(js), b"JSON") + js)
         거절확인(드라코, "Draco")
-        for 확장, 말 in ((".fbx", "FBX"), (".dwg", "DXF"), (".step", "open"), (".zip", "압축"), (".xyz", "못 받습니다")):
+        for 확장, 말 in ((".fbx", "FBX"), (".dwg", "DXF"), (".step", "open"), (".zip", "zip"), (".xyz", "못 받습니다")):
             f = tmp / f"x{확장}"
             f.write_bytes(b"1234")
             거절확인(f, 말)
+        # zip 받기: 안의 3D 파일 하나를 골라 받는다
+        obj글 = "".join(f"v {x} {y} {z}\n" for x, y, z in P) + "".join(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in F)
+        묶음 = tmp / "묶음.zip"
+        with zipfile.ZipFile(묶음, "w") as z:
+            z.writestr("__MACOSX/._cube.obj", "junk")
+            z.writestr("../evil.obj", "v 0 0 0\n")
+            z.writestr("readme.txt", "hello")
+            z.writestr("모델/cube.obj", obj글)
+        정보, 출력 = 실행("시험zip", 묶음, "높이", "30")
+        if "모델/cube.obj" not in 출력 and "cube.obj" not in 정보.get("기록", "") and "cube.obj" not in json.dumps(정보, ensure_ascii=False):
+            raise RuntimeError("zip에서 고른 파일 이름을 알리지 않음")
+        if not (k.PROJECTS / "시험zip" / "받은파일" / "묶음.zip").exists():
+            raise RuntimeError("원본 zip이 받은파일에 없음")
+        닫힘("시험zip")
+        빈묶음 = tmp / "빈묶음.zip"
+        with zipfile.ZipFile(빈묶음, "w") as z:
+            z.writestr("readme.txt", "hello")
+        거절확인(빈묶음, "3D 파일을 찾지 못했습니다")
+        # 벽 두께 간이 점검
+        얇음 = 벽줄(_상자(np, (30.0, 30.0, 0.6))[0][_상자(np, (30.0, 30.0, 0.6))[1]])
+        두꺼움 = 벽줄(P[F])
+        if "보다 얇습니다" not in 얇음 or "찾지 못했습니다" not in 두꺼움:
+            raise RuntimeError(f"벽 점검 이상: {얇음} / {두꺼움}")
         빈 = tmp / "empty.obj"
         빈.write_bytes(b"")
         거절확인(빈, "빈 파일")
