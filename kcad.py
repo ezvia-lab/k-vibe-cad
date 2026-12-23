@@ -524,7 +524,7 @@ def cmd_spec(*words):
             return
     squash = lambda s: s.replace(" ", "").lower()
     key, parts = squash(word), [w.lower() for w in word.split()]
-    found = [(f, k, v) for f, t in tables.items() for k, v in t.items() if f == word or key in squash(k)]
+    found = [(f, k, v) for f, t in tables.items() for k, v in t.items() if f == word or key in squash(k) or key == squash(str(v.get("별칭", "")))]
     if not found:  # 붙여 쓴 말로 안 나오면 낱말이 모두 들어간 것을 찾는다 (예: 베어링 608)
         found = [(f, k, v) for f, t in tables.items() for k, v in t.items() if all(p in squash(k) for p in parts)]
     if not found and pyeong:
@@ -533,7 +533,7 @@ def cmd_spec(*words):
         print(f"'{word}'은(는) 사전에 없습니다. 실물을 재서 알려 주세요.\n분야: {counts}. `spec 분야이름` 또는 `spec 목록`으로 있는 것을 볼 수 있습니다.")
         return
     for field, name, values in found:
-        print(f"{name}: " + ", ".join(f"{k} {v}" + ("" if k == "메모" else "mm") for k, v in values.items()))
+        print(f"{name}: " + ", ".join(f"{k} {v}" + ("" if k in ("메모", "별칭") else "mm") for k, v in values.items()))
     for field in dict.fromkeys(f for f, _, _ in found):
         if guides[field]:
             print(f"[{field}] {guides[field]}")
@@ -832,8 +832,10 @@ def printer_bed(word):
     table = spec_tables()[0].get("프린터", {})
     squash = lambda s: s.replace(" ", "").replace("-", "").lower()
     key = squash(word)
-    hits = ([k for k in table if squash(k) == key] or [k for k in table if squash(k).endswith(key)]
-            or [k for k in table if key in squash(k)])
+    names = {k: [squash(k)] + [squash(a) for a in ([v["별칭"]] if isinstance(v.get("별칭"), str) else v.get("별칭", []))]
+             for k, v in table.items()}  # "별칭": 같은 프린터의 다른 이름(예: X1 Carbon)
+    hits = ([k for k, ns in names.items() if key in ns] or [k for k, ns in names.items() if any(n.endswith(key) for n in ns)]
+            or [k for k, ns in names.items() if any(key in n for n in ns)])
     if len(hits) != 1:
         why = f"여러 개({', '.join(hits)})라" if hits else "규격 사전에 없어"
         return None, f"프린터 '{word}'이(가) {why} 일반 가정용 기준으로 봤습니다. `spec 프린터`로 이름을 확인하세요."

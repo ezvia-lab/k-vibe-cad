@@ -319,35 +319,61 @@ def cmd_inspect(파일="", 고치기="", *_):
 
 # ---------- 주문서 / build_hook ----------
 def 주문서(이름, 수량="1", 재료="PLA", 색=""):
-    """order가 견적요청서에 붙일 줄(list[str])."""
-    g = 기준()
+    """order가 견적요청서에 붙일 줄(list[str]). 업체에 가는 글이라 우리 쪽 금액 어림은 넣지 않는다."""
     재료 = str(재료).upper()
     r = _최신(이름)
     lines = [f"수량: {수량}", f"재질: {재료}", f"색상: {색 or '(미정)'}"]
     if not r:
         return lines
     path, out, info = r
-    par = info.get("치수", {})
-    if par:
-        lines.append("중요 치수: " + ", ".join(f"{k} {v}" for k, v in par.items()))
-    try:
+    mark = path / "확정.txt"  # order는 확정본을 묶으니 주문서도 확정본 기준
+    if mark.exists() and (path / "versions" / mark.read_text(encoding="utf-8").strip() / "info.json").exists():
+        out = path / "versions" / mark.read_text(encoding="utf-8").strip()
+        info = json.loads((out / "info.json").read_text(encoding="utf-8"))
+    if "구멍" in info:  # 명령_건축이 찾은 구멍(윗면·앞면·옆면)
+        holes = info["구멍"]
+        if holes:
+            groups = {}
+            for h in holes:
+                key = (h.get("면", "윗면"), h["지름_mm"])
+                groups[key] = groups.get(key, 0) + 1
+            lines.append(f"구멍 {len(holes)}개: " + ", ".join(f"{face} 지름 {d:g}mm {n}개" for (face, d), n in groups.items())
+                         + " (번호·위치·깊이는 치수도면.svg)")
+        else:
+            lines.append("구멍: 없음")
+    must = info.get("중요", {})  # model.py에 중요 = ["이름", …]으로 표시한 값만
+    if must:
+        lines.append("꼭 맞아야 하는 치수: " + ", ".join(f"{k} {v}" for k, v in must.items()))
+    try:  # 무게·시간·재료비 어림은 우리 쪽 참고값이라 업체에 보내는 글에는 넣지 않는다(cost 명령·info.json에 있음)
         tris = 삼각형읽기(out / "model.stl")
-        if 재료 in g["재료"]:
-            lines.append(_한줄(어림(tris, 재료, 20.0, g)).replace("어림(", "출력 어림(") + " / 업체 견적은 업체마다 다름")
         best = _추천(방향평가(tris))
         lines.append(f"출력 방향 추천: {best['이름']} (참고용이며 안전을 보증하지 않습니다)")
     except Exception as e:
-        lines.append(f"어림·방향은 계산하지 못했습니다({type(e).__name__}).")
+        lines.append(f"방향은 계산하지 못했습니다({type(e).__name__}).")
     lines.append("앞 버전과 바뀐 점: " + " / ".join(info.get("바뀐점", ["없음"])))
     return lines
 
 
+def _중요(module, info):
+    """model.py의 중요 = ["이름", …](꼭 맞아야 하는 치수)를 PARAMS에서 찾아 info["중요"]에 둔다. 주문서는 이것만 싣는다."""
+    get = module.get if isinstance(module, dict) else (lambda k, d=None: getattr(module, k, d))
+    names, par = get("중요"), get("PARAMS") or {}
+    if not names:
+        return []
+    if isinstance(names, str):
+        names = [names]
+    info["중요"] = {str(k): par[k] for k in names if k in par}
+    missing = [str(k) for k in names if k not in par]
+    return [f"알림: 중요에 적은 {', '.join(missing)}을(를) PARAMS에서 찾지 못해 주문서에서 뺐습니다."] if missing else []
+
+
 def build_hook(out, shape, module, info):
+    notes = _중요(module, info)
     try:
         tris = 삼각형읽기(Path(out) / "model.stl")
         a = 어림(tris, "PLA", 20.0)
         info["어림"] = {k: a[k] for k in ("재료_g", "시간_h", "재료비_원", "가정")}
         info["어림"]["기준"] = "PLA 채움 20%"
-        return [_한줄(a)]
+        return notes + [_한줄(a)]
     except Exception as e:
-        return [f"출력 어림은 건너뜀({type(e).__name__}: {e})"]
+        return notes + [f"출력 어림은 건너뜀({type(e).__name__}: {e})"]

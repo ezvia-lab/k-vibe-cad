@@ -303,6 +303,20 @@ def cmd_selftest():
                 rows.append((label, "통과" if ok else "실패 " + why))
         ok, why = _quiet(kcad.cmd_spec, "M4")
         rows.append(("spec M4", "통과" if ok else "실패 " + why))
+        try:
+            찾음, _ = kcad.printer_bed("X1 Carbon")
+            rows.append(("프린터 별칭 X1 Carbon", "통과" if 찾음 and 찾음[1] == (256, 256, 256) else f"실패 {찾음}"[:50]))
+        except Exception as e:
+            rows.append(("프린터 별칭 X1 Carbon", f"실패 {type(e).__name__}: {e}"[:50]))
+        try:
+            import build123d as bd
+            건축 = mods["명령_건축"]
+            상자 = bd.Box(60, 40, 30) - bd.Pos(10, 5, 0) * bd.Cylinder(2, 40) \
+                - bd.Pos(-15, 0, 5) * (bd.Rot(90, 0, 0) * bd.Cylinder(3, 50))
+            면 = sorted(h[0] for h in 건축.holes_of(상자))
+            rows.append(("옆면 구멍 찾기", "통과" if 면 == ["앞면", "윗면"] else f"실패 {면}"[:50]))
+        except Exception as e:
+            rows.append(("옆면 구멍 찾기", f"실패 {type(e).__name__}: {e}"[:50]))
         bad = []
         for f in [*폴더.glob("*.json"), *(폴더 / "규격").glob("*.json")]:
             try:

@@ -727,6 +727,28 @@ def _내보내기(모양, 목적):
         shutil.move(str(Path(임시) / "x.stl"), str(목적))
 
 
+def _mm(판):
+    return "×".join(f"{v:g}" for v in 판)
+
+
+def _출력판(분할, 프린터):
+    """나눌 판 크기와 이름. SPLIT에 크기를 적었으면 그것, 아니면 PRINTER의 출력 범위, 둘 다 없으면 기본판(알림)."""
+    if isinstance(분할, (tuple, list)):
+        return tuple(분할), ""
+    if 프린터:
+        try:
+            import kcad  # 프린터 표는 kcad.printer_bed 한 곳에서 찾는다(늦게 불러와 순환 방지)
+            찾음, 이유 = kcad.printer_bed(str(프린터))
+        except Exception as 오류:
+            찾음, 이유 = None, f"프린터 크기를 읽지 못했습니다({type(오류).__name__})."
+        if 찾음:
+            return tuple(찾음[1]), f"{찾음[0]} "
+        _알려(f"{이유} 나누기도 흔한 출력판 {_mm(기본판)}mm로 했습니다.")
+    else:
+        _알려(f"PRINTER가 없어 흔한 출력판 {_mm(기본판)}mm로 나눴습니다. model.py에 PRINTER = \"A1 mini\"처럼 적으면 그 크기로 나눕니다.")
+    return 기본판, ""
+
+
 def build_hook(out, shape, module, info):
     """kcad build 끝에 불린다. 부품별 STL·나눈 조각·겹침 결과를 만들고 알림 줄(list)을 돌려준다."""
     줄 = []
@@ -752,7 +774,7 @@ def build_hook(out, shape, module, info):
 
         분할 = module.get("SPLIT")
         if 분할:
-            판 = tuple(분할) if isinstance(분할, (tuple, list)) else 기본판
+            판, 판이름 = _출력판(분할, module.get("PRINTER"))
             크기 = shape.bounding_box().size
             if any(c > p for c, p in zip((크기.X, 크기.Y, 크기.Z), 판)):
                 조각 = 나누기(shape, 판)
@@ -760,10 +782,10 @@ def build_hook(out, shape, module, info):
                     _내보내기(한, out / f"조각_{n}.stl")
                 if 나누기핀:
                     _내보내기(나누기핀[0], out / "핀.stl")
-                줄.append(f"판 {판}보다 커서 {len(조각)}조각(조각_1.stl…)과 핀.stl(핀 {len(나누기핀)}개 뽑기)을 냈습니다.")
+                줄.append(f"{판이름}출력판 {_mm(판)}mm보다 커서 {len(조각)}조각(조각_1.stl…)과 핀.stl(핀 {len(나누기핀)}개 뽑기)을 냈습니다.")
                 info["조각파일"] = len(조각)
             else:
-                줄.append("SPLIT이 켜져 있지만 물건이 판에 들어가 나누지 않았습니다.")
+                줄.append(f"SPLIT이 켜져 있지만 물건이 {판이름}출력판 {_mm(판)}mm에 들어가 나누지 않았습니다.")
     except Exception as 오류:
         _알려(f"도우미 build_hook 실패({오류}).")
     줄 += list(알림)
