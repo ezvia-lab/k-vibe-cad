@@ -599,9 +599,11 @@ def cmd_build(name, *_):
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy(path / "model.py", out / "model.py")
     # 3D 엔진이 한글 경로에 저장하지 못해 임시 폴더에 만든 뒤 옮긴다.
+    fine = module.get("정밀도")  # STL 정밀도(mm). 얼굴처럼 굽은 면이 많으면 0.05쯤. 없으면 가장 곱게
+    fine = {"tolerance": float(fine), "angular_tolerance": min(0.3, float(fine) * 10)} if fine else {}
     with tempfile.TemporaryDirectory() as tmp:
-        for filename, export in (("model.stl", export_stl), ("model.step", export_step)):
-            export(shape, str(Path(tmp) / filename))
+        for filename, export, option in (("model.stl", export_stl, fine), ("model.step", export_step, {})):
+            export(shape, str(Path(tmp) / filename), **option)
             shutil.move(str(Path(tmp) / filename), str(out / filename))
 
     size = shape.bounding_box().size
@@ -624,7 +626,7 @@ def cmd_build(name, *_):
             extra.append("시험 조각: TEST로 정한 자리에 모양이 없습니다. '가운데'와 '크기'를 확인하세요.")
         else:
             with tempfile.TemporaryDirectory() as tmp:
-                export_stl(piece, str(Path(tmp) / "piece.stl"))
+                export_stl(piece, str(Path(tmp) / "piece.stl"), **fine)
                 shutil.move(str(Path(tmp) / "piece.stl"), str(out / "시험조각.stl"))
             s = piece.bounding_box().size
             info["시험조각"] = {"크기_mm": [round(s.X, 1), round(s.Y, 1), round(s.Z, 1)],
