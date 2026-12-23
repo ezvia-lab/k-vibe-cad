@@ -69,6 +69,21 @@ AI가 `check`로 조각 수와 크기, 받침이 필요한 면을 자동으로 �
 이 폴더에서 Claude Code나 Codex를 열고 "휴대폰 거치대 만들어줘"라고 말합니다.
 명령어를 직접 입력하려면 `kcad.py` 맨 위의 설명을 참고하세요.
 
+다른 AI가 만든 3D 파일·숫자표를 받는 예(`take`):
+
+```
+.venv\Scripts\python kcad.py take 조각상 받은모양.glb
+.venv\Scripts\python kcad.py take 피규어 받은모양.obj 높이 120 받침
+.venv\Scripts\python kcad.py take 흉상 받은모양.ply 단위 cm
+.venv\Scripts\python kcad.py take 흉상 수치.csv 반지름
+```
+
+- 첫 줄: GLB·OBJ·PLY·3MF·STL은 파일만 주면 됩니다. 위쪽이 Y인 파일은 자동으로 세워 줍니다(`세우기`·`그대로`로 직접 정할 수 있음).
+- 둘째 줄: `높이 120`은 높이를 120mm로 맞춥니다(`가로`·`세로`도 같은 방식). `받침`은 바닥에 얇은 받침판을 붙입니다.
+- 셋째 줄: 파일 단위가 mm가 아니면 `단위 cm`처럼 적습니다(3MF는 파일 안의 단위를 읽습니다).
+- 넷째 줄: 숫자표(CSV)는 무엇인지 알려 줘야 합니다. 한 줄이 한 높이, 한 칸이 한 방향의 반지름이면 `반지름`, 위에서 본 높이 격자면 `높이격자`를 끝에 붙입니다.
+- 받은 뒤: `.venv\Scripts\python kcad.py check 조각상` → `render 조각상`(사진) → 마음에 들면 `approve 조각상` → `order 조각상 1 PLA 흰색`.
+
 ## 출처
 
 [earthtojake/text-to-cad](https://github.com/earthtojake/text-to-cad)(MIT)에서 아이디어를 얻었고, 3D 엔진은 [build123d](https://github.com/gumyr/build123d)를 씁니다.
