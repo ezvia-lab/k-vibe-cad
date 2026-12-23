@@ -110,7 +110,7 @@ def _export():
     rows = _read_jsonl(폴더 / "사용기록.jsonl")
     cmds, fails, miss = _summary(rows)
     ideas = _ideas()
-    lines = [f"[k-text-to-cad 의견 보내기] {_stamp()}", "", f"== 의견 {len(ideas)}건 =="]
+    lines = [f"[말로캐딩 의견 보내기] {_stamp()}", "", f"== 의견 {len(ideas)}건 =="]
     lines += ideas or ["(없음)"]
     lines += ["", f"== 사용 요약 (기록 {len(rows)}건, 이름·연락처·의견 글 없음) =="]
     lines += [f"- {c}: {n}회" + (f" (실패 {fails[c]}회)" if fails[c] else "") for c, n in cmds.most_common()] or ["(기록 없음)"]
