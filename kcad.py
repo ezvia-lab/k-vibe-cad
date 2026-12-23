@@ -2,32 +2,60 @@
 
   python kcad.py new 이름 "원하는 물건 설명"
   python kcad.py open 이름 파일.step        # 기존 캐드 파일(STEP·STL) 열기
-  python kcad.py serve 이름                 # 전문가형: 화면에서 값 넣고 다시 만들기
+  python kcad.py serve 이름                 # 전문가형: 화면에서 값 넣고 다시 만들기. 주소 끝에 /cad 를 붙이면 캐드 창(시범)
   python kcad.py check 이름                 # 출력하기 전 자동 점검
-  python kcad.py build 이름                 # 새 버전(v1, v2 …) 생성
+  python kcad.py build 이름                 # 새 버전(v1, v2 …) 생성. 3D 엔진을 10분간 켜 둬 두 번째부터 빠르다
   python kcad.py feedback 이름 "의견"       # 최신 버전에 의견 기록
   python kcad.py approve 이름 [버전]        # 확정
-  python kcad.py order 이름                 # 확정본으로 주문 묶음(zip)
+  python kcad.py order 이름 [수량 재료 색]  # 확정본으로 주문 묶음(zip)
+  python kcad.py diff 이름 [v1 v2]          # 두 버전에서 바뀐 점(기본: 마지막 두 버전)
+  python kcad.py spec M4                    # 규격 치수 찾기. "spec 건축"처럼 분야 이름이면 그 분야 전체, "spec 목록"은 전체
+  python kcad.py calc 길이 폭 두께 [kg] [양쪽]   # 막대가 버티는 무게·처짐 어림(둥근 봉은 폭 자리에 "봉", 두께 자리에 지름)
+  python kcad.py cost 이름 [재료] [채움%]   # 출력 시간·재료 무게·재료비 어림
+  python kcad.py orient 이름                # 어느 면을 바닥에 놓고 뽑을지 추천
+  python kcad.py material [햇빛 물 …]       # 조건에 맞는 재료 고르기
+  python kcad.py inspect 파일.stl [고치기]  # 받은 STL 점검(구멍난 곳·단위 의심)
+  python kcad.py dxf 파일.dxf               # 건축 평면(DXF) 읽어 면적 알려 주기
+  python kcad.py scale 축척 실제mm …        # 축소 모형 치수(얇은 벽은 1.2mm로 보강)
+  python kcad.py site 대지 건축 연면적 [주차면적] [용도지역]   # 건폐율·용적률·주차 어림
+  python kcad.py idea ["의견" | 내보내기]   # 도구에 바라는 점 적기 / 보낼 글 묶기
+  python kcad.py review [일수]              # 사용 기록·의견을 모아 개선 후보 정리(주 1회)
+  python kcad.py selftest                   # 고친 뒤 예제가 그대로 되는지 확인
 """
 import ast
 import base64
 import datetime
 import html
 import json
+import contextlib
+import io
 import math
+import os
 import re
 import runpy
+import secrets
 import shutil
+import socket
 import struct
+import subprocess
 import sys
 import tempfile
+import time
+import urllib.parse
+import warnings
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:  # model.py에서 "from 도우미 import *"가 되도록
+    sys.path.insert(0, str(ROOT))
 PROJECTS = ROOT / "projects"
+HOOKS = ("도우미", "명령_출력", "명령_건축")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
+EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전")  # 명령을 더 가진 파일
 PLA_DENSITY = 1.24  # g/cm3
+WORKER = ROOT / ".worker.json"  # 켜 둔 3D 엔진의 주소(포트·암호)
+IDLE = 600  # 초. 이만큼 일이 없으면 켜 둔 엔진이 스스로 꺼진다
 
 TEMPLATE = '''from build123d import *
 
@@ -70,7 +98,7 @@ def build():
 def safe(name):
     # 이름에 / \ .. C: 같은 게 있으면 폴더 밖에 쓸 수 있으니 막는다.
     if not name or name in (".", "..") or Path(name).name != name or ":" in name:
-        sys.exit(f"쓸 수 없는 이름: {name!r} (글자·숫자·_ 만)")
+        sys.exit(f"사용할 수 없는 이름입니다: {name!r} (글자, 숫자, _만 사용 가능)")
     return name
 
 
@@ -79,7 +107,7 @@ def project(name):
         path = base / safe(name)
         if path.is_dir():
             return path
-    sys.exit(f"없는 작업: {name} (먼저 new)")
+    sys.exit(f"작업을 찾을 수 없습니다: {name} (먼저 new를 실행하세요)")
 
 
 def versions(path):
@@ -96,21 +124,21 @@ def note(path, text):
 def cmd_new(name, request="", *_):
     path = PROJECTS / safe(name)
     if path.exists():
-        sys.exit(f"이미 있음: {name}")
+        sys.exit(f"이미 있는 작업입니다: {name}")
     path.mkdir(parents=True)
     (path / "model.py").write_text(TEMPLATE, encoding="utf-8")
     note(path, f"요청: {request}")
-    print(f"만듦: {path / 'model.py'}")
+    print(f"파일을 만들었습니다: {path / 'model.py'}")
 
 
 def cmd_open(name, source="", *_):
     source = Path(source)
     ext = {".step": ".step", ".stp": ".step", ".stl": ".stl"}.get(source.suffix.lower())
     if not ext or not source.is_file():
-        sys.exit("STEP(.step .stp) 또는 STL 파일을 지정하세요. DWG·DXF는 아직 안 됩니다.")
+        sys.exit("STEP(.step .stp) 또는 STL 파일을 지정하세요. DWG·DXF는 아직 지원하지 않습니다.")
     path = PROJECTS / safe(name)
     if path.exists():
-        sys.exit(f"이미 있음: {name}")
+        sys.exit(f"이미 있는 작업입니다: {name}")
     path.mkdir(parents=True)
     shutil.copy(source, path / f"원본{ext}")
     (path / "model.py").write_text(OPEN_TEMPLATE.replace("__EXT__", ext), encoding="utf-8")
@@ -123,7 +151,7 @@ def set_params(source, changes):
     node = next((n.value for n in ast.parse(source).body if isinstance(n, ast.Assign)
                  and any(getattr(t, "id", "") == "PARAMS" for t in n.targets)), None)
     if not isinstance(node, ast.Dict):
-        raise ValueError("model.py에 PARAMS = {...} 가 없습니다.")
+        raise ValueError("model.py에 PARAMS = {...}가 없습니다.")
     lines = source.encode("utf-8").splitlines(keepends=True)
     start = [0]
     for line in lines:
@@ -139,13 +167,23 @@ def set_params(source, changes):
         else:
             ok = type(new) in (int, float) and math.isfinite(new) and abs(new) <= 100000
         if not ok:
-            raise ValueError(f"{name}: 넣을 수 없는 값")
+            raise ValueError(f"{name}: 사용할 수 없는 값입니다.")
         if new != old:
             edits.append((start[value.lineno - 1] + value.col_offset,
                           start[value.end_lineno - 1] + value.end_col_offset, repr(new).encode("utf-8")))
     for a, b, text in sorted(edits, reverse=True):
         data = data[:a] + text + data[b:]
     return data.decode("utf-8")
+
+
+CAD_FILES = ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "시험조각.stl")
+
+
+def material_names():
+    try:
+        return list(json.loads((ROOT / "어림기준.json").read_text(encoding="utf-8"))["재료"])
+    except Exception:
+        return ["PLA", "PETG", "ABS"]
 
 
 def cmd_serve(name, port="8770", *_):
@@ -155,25 +193,50 @@ def cmd_serve(name, port="8770", *_):
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):
-        def reply(self, code, body, kind="text/plain"):
+        def reply(self, code, body, kind="text/plain", save_as=""):
             self.send_response(code)
-            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header("Content-Type", kind if "/octet" in kind or "/zip" in kind else f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            if save_as:
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(save_as))
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.headers.get("Host") not in hosts or self.path != "/":
+            if self.headers.get("Host") not in hosts:
                 return self.reply(404, b"")
-            self.reply(200, (versions(path)[-1] / "preview.html").read_bytes(), "text/html")
+            route, out = urllib.parse.unquote(self.path.split("?")[0]), versions(path)[-1]
+            if route == "/":
+                return self.reply(200, (out / "preview.html").read_bytes(), "text/html")
+            if route == "/cad":  # 캐드 창(시범): 이 PC에서만, 결제·업체 전송 없음
+                info = json.loads((out / "info.json").read_text(encoding="utf-8"))
+                page = render("캐드창.html", f"{name} {info['버전']}", info, out, {
+                    "__FILES_JS__": json.dumps([f for f in CAD_FILES if (out / f).exists()], ensure_ascii=False),
+                    "__MATS_JS__": json.dumps(material_names(), ensure_ascii=False)})
+                return self.reply(200, page.encode("utf-8"), "text/html")
+            if route.startswith("/file/"):  # 정해 둔 이름만 내준다
+                want = route[6:]
+                if want in CAD_FILES and (out / want).exists():
+                    if want.endswith(".svg"):
+                        return self.reply(200, (out / want).read_bytes(), "image/svg+xml")
+                    return self.reply(200, (out / want).read_bytes(), "application/octet-stream", f"{name}_{out.name}_{want}")
+                mark = path / "확정.txt"
+                if want == "주문.zip" and mark.exists():
+                    pack = path / f"주문_{name}_{safe(mark.read_text(encoding='utf-8').strip())}.zip"
+                    if pack.exists():
+                        return self.reply(200, pack.read_bytes(), "application/zip", pack.name)
+            self.reply(404, b"")
 
         def do_POST(self):
             # 다른 웹사이트가 몰래 값을 바꾸지 못하게 주소·형식을 확인한다.
             origin = self.headers.get("Origin")
-            if (self.headers.get("Host") not in hosts or self.path != "/build"
+            if (self.headers.get("Host") not in hosts or self.path not in ("/build", "/order")
                     or self.headers.get("Content-Type") != "application/json"
                     or (origin and origin.removeprefix("http://") not in hosts)):
                 return self.reply(403, b"")
+            if self.path == "/order":
+                return self.order()
             model = path / "model.py"
             before = model.read_text(encoding="utf-8")
             try:
@@ -186,17 +249,153 @@ def cmd_serve(name, port="8770", *_):
                 model.write_text(before, encoding="utf-8")  # 실패하면 원래대로
                 self.reply(400, f"이 값으로는 만들 수 없습니다. {error}".encode("utf-8"))
 
-    print(f"전문가형 화면: http://127.0.0.1:{port}  (끝내려면 Ctrl+C)", flush=True)
+        def order(self):
+            """주문 묶음(zip)을 이 PC에 만든다. 결제·업체 전송은 하지 않는다."""
+            try:
+                want = json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 2000)))
+                count, material, color = want.get("수량"), want.get("재료"), want.get("색", "")
+                if type(count) is not int or not 1 <= count <= 1000:
+                    raise ValueError("수량은 1~1000 사이 숫자로 넣어 주세요.")
+                if material not in material_names():
+                    raise ValueError("재료를 목록에서 골라 주세요.")
+                if not isinstance(color, str) or not re.fullmatch(r"[\w ]{0,20}", color):
+                    raise ValueError("색은 20자 안쪽 글자·숫자로 적어 주세요.")
+                cmd_approve(name)
+                cmd_order(name, str(count), material, color.strip())
+                pack = f"주문_{name}_{versions(path)[-1].name}.zip"
+                self.reply(200, f"주문 묶음을 이 PC에 만들었습니다({pack}). 결제와 업체 전송은 하지 않았습니다.".encode("utf-8"))
+            except (Exception, SystemExit) as error:
+                self.reply(400, f"주문 묶음을 만들지 못했습니다. {error}".encode("utf-8"))
+
+    print(f"전문가형 화면: http://127.0.0.1:{port}\n캐드 창(시범): http://127.0.0.1:{port}/cad  (끝내려면 Ctrl+C)", flush=True)
     HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+def drawing(shape, title, real=False):
+    """정면·측면·윗면 도면(SVG)과 종이 크기(mm). 실선은 보이는 선, 점선은 가려진 선, 치수는 전체 크기(mm).
+
+    real=True면 1mm를 1mm로 그린다. 종이에 뽑아 실물에 대 보는 용도라 50mm 자를 함께 넣는다.
+    """
+    box = shape.bounding_box()
+    c, size = box.center(), box.size
+    far = max(size.X, size.Y, size.Z) * 10
+    gap = max(size.X, size.Y, size.Z) * 0.35
+    font = max(size.X, size.Y, size.Z) * 0.06
+    if real:
+        gap, font = 14, 3.5
+    views = [  # 이름, 보는 방향, 위쪽, 가로 크기, 세로 크기, 칸(x, y)
+        ("정면", (0, -far, 0), (0, 0, 1), size.X, size.Z, 0, 1),
+        ("우측면", (far, 0, 0), (0, 0, 1), size.Y, size.Z, 1, 1),
+        ("윗면", (0, 0, far), (0, 1, 0), size.X, size.Y, 0, 0),
+    ]
+    left = [size.X, size.Y]
+    tall = [size.Y, size.Z]
+    parts = []
+    for label, eye, up, w, h, col, row in views:
+        cx = gap + (left[0] + gap if col else 0) + left[col] / 2
+        cy = gap + (tall[0] + gap if row else 0) + tall[row] / 2
+        look = (c.X, c.Y, c.Z)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            seen, hidden = shape.project_to_viewport((c.X + eye[0], c.Y + eye[1], c.Z + eye[2]), up, look)
+        for edges, dash in ((hidden, ' stroke-dasharray="1.5 1" stroke="#9aa5ad"'), (seen, ' stroke="#17212b"')):
+            for edge in edges:
+                pts = (edge.position_at(i / 40) for i in range(41))
+                line = " ".join(f"{cx + q.X:.2f},{cy - q.Y:.2f}" for q in pts)
+                parts.append(f'<polyline points="{line}"{dash}/>')
+        x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2
+        d, e = y1 + font, x0 - font
+        parts.append(f'<path d="M{x0} {d}H{x1}M{x0} {d - 1}v2M{x1} {d - 1}v2M{e} {y0}V{y1}M{e - 1} {y0}h2M{e - 1} {y1}h2" stroke="#c2410c"/>')
+        parts.append(f'<g fill="#c2410c" stroke="none" text-anchor="middle"><text x="{cx}" y="{d + font * 1.2}">{w:.1f}</text>'
+                     f'<text transform="translate({e - font * 0.4} {cy}) rotate(-90)">{h:.1f}</text></g>')
+        parts.append(f'<text x="{cx}" y="{y0 - font * 0.6}" fill="#17212b" stroke="none" text-anchor="middle">{label}</text>')
+    width, height = sum(left) + gap * 3, sum(tall) + gap * 3
+    if real:  # 맨 아래에 50mm 자. 인쇄물에서 이 선을 재 보면 크기가 맞게 뽑혔는지 알 수 있다
+        y = height + 4
+        ticks = "".join(f"M{gap + i * 10} {y - 2}v2" for i in range(6))
+        parts.append(f'<path d="M{gap} {y}H{gap + 50}{ticks}" stroke="#17212b"/>')
+        parts.append(f'<g fill="#17212b" stroke="none"><text x="{gap + 54}" y="{y}">이 선이 50mm면 실제 크기</text>'
+                     f'<text x="{gap}" y="{y + 7}">{html.escape(title)} · 인쇄: 실제 크기(100%) · 참고용</text></g>')
+        width, height = max(width, 130), height + 16
+        scale = f'width="{width:.1f}mm" height="{height:.1f}mm"'
+    else:
+        parts.append(f'<text x="{width - gap}" y="{gap + size.Y / 2}" fill="#17212b" stroke="none" text-anchor="end">{html.escape(title)} · 단위 mm · 참고용</text>')
+        scale = 'width="900"'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.1f} {height:.1f}" {scale} '
+            f'font-family="Malgun Gothic, sans-serif" font-size="{font:.1f}" fill="none" stroke-width="{font / 12:.2f}">'
+            f'<rect width="100%" height="100%" fill="#fff"/>{"".join(parts)}</svg>'), (width, height)
+
+
+def test_piece(shape, spec):
+    """꼭 맞아야 하는 자리(구멍·끼움)만 잘라 낸 작은 조각. 전체를 뽑기 전에 이것부터 뽑아 맞춰 본다."""
+    from build123d import Box, Compound, Pos
+    cut = shape & (Pos(*spec["가운데"]) * Box(*spec["크기"]))
+    solids = [s for part in (cut if isinstance(cut, (list, tuple)) else [cut]) if part is not None for s in part.solids()]
+    if not solids:
+        return None
+    return solids[0] if len(solids) == 1 else Compound(solids)
+
+
+def changes(old, new):
+    """앞 버전과 달라진 점(치수·크기·무게)."""
+    found = []
+    a, b = old.get("치수", {}), new.get("치수", {})
+    for key, value in b.items():
+        if key not in a:
+            found.append(f"{key}: 새로 생김({value})")
+        elif a[key] != value:
+            found.append(f"{key}: {a[key]} → {value}")
+    found += [f"{key}: 없어짐" for key in a if key not in b]
+    if old["크기_mm"] != new["크기_mm"]:
+        found.append(f"전체 크기: {' x '.join(map(str, old['크기_mm']))} → {' x '.join(map(str, new['크기_mm']))} mm")
+    gap = new["최대무게_g"] - old["최대무게_g"]
+    if abs(gap) >= 0.1:
+        found.append(f"무게(최대): {old['최대무게_g']} → {new['최대무게_g']} g ({gap:+.1f})")
+    if old["조각수"] != new["조각수"]:
+        found.append(f"조각수: {old['조각수']} → {new['조각수']}")
+    return found or ["치수·크기·무게가 앞 버전과 같습니다."]
+
+
+def web_link(where):
+    """연결.json에 웹 주소가 있으면 어디서 눌렀는지 표시를 붙여 돌려준다. 비어 있으면 아무것도 안 보인다."""
+    try:
+        url = str(json.loads((ROOT / "연결.json").read_text(encoding="utf-8")).get("웹주소", "")).strip()
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if not url.startswith("https://"):
+        return ""
+    return url + ("&" if "?" in url else "?") + f"utm_source=kcad&utm_medium=tool&utm_campaign={where}"
+
+
+def render(template, title, info, out, extra=None):
+    """화면 틀(viewer.html·캐드창.html)의 빈자리를 채운다."""
+    web = web_link("preview")
+    fill = {  # HTML 자리는 html.escape, 스크립트 자리는 JSON(</script> 끊김 방지)
+        "__TITLE__": html.escape(title),
+        "__TITLE_JS__": json.dumps(title).replace("<", "\\u003c"),
+        "__SUMMARY__": html.escape(f"최대 {info['최대무게_g']} g(PLA로 속을 꽉 채웠을 때)"),
+        "__INFO_JS__": json.dumps(info, ensure_ascii=False).replace("<", "\\u003c"),
+        "__CHECKS__": "".join(f"<li>{html.escape(t)}</li>" for t in info["점검"]),
+        "__CHANGES__": "".join(f"<li>{html.escape(t)}</li>" for t in info["바뀐점"]),
+        "__NOTICE__": html.escape(REFERENCE_ONLY),
+        "__WEB__": f'<a class="chip" href="{html.escape(web)}" target="_blank" rel="noopener">웹에서 고치고 출력 맡기기</a>' if web else "",
+        "__MATERIALS__": "".join(f"<li>{html.escape(t)}</li>" for t in MATERIALS),
+        "__STL__": base64.b64encode((out / "model.stl").read_bytes()).decode(),
+        **(extra or {}),
+    }
+    page = (ROOT / template).read_text(encoding="utf-8")
+    return re.sub("|".join(sorted(fill, key=len, reverse=True)), lambda m: fill[m.group()], page)  # 한 번에 치환
 
 
 def cmd_build(name, *_):
     try:
         from build123d import export_step, export_stl
     except ImportError:
-        sys.exit("build123d가 없습니다. README의 '설치'를 먼저 하고 .venv\\Scripts\\python 으로 실행하세요.")
+        sys.exit("build123d가 없습니다. README의 '설치' 안내에 따라 설치한 뒤 .venv\\Scripts\\python으로 실행하세요.")
 
     path = project(name)
+    with contextlib.suppress(Exception):  # 켜 둔 엔진이 앞 물건의 알림을 들고 있지 않게
+        __import__("도우미").알림.clear()
     module = runpy.run_path(str(path / "model.py"))
     shape = module["build"]()
     valid = shape.is_valid() if callable(shape.is_valid) else shape.is_valid  # 버전마다 다름
@@ -223,30 +422,218 @@ def cmd_build(name, *_):
         "조각수": len(shape.solids()),
         "치수": module.get("PARAMS", {}),
     }
-    (out / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+    info["점검"] = diagnose(out / "model.stl", module)
+    before = json.loads((done[-1] / "info.json").read_text(encoding="utf-8")) if done else None
+    info["바뀐점"] = changes(before, info) if before else ["첫 버전입니다."]
+
+    extra = []  # 끝에 알릴 말
+    if "TEST" in module:  # 꼭 맞아야 하는 자리만 잘라 낸 시험 조각
+        piece = test_piece(shape, module["TEST"])
+        if piece is None:
+            extra.append("시험 조각: TEST로 정한 자리에 모양이 없습니다. '가운데'와 '크기'를 확인하세요.")
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                export_stl(piece, str(Path(tmp) / "piece.stl"))
+                shutil.move(str(Path(tmp) / "piece.stl"), str(out / "시험조각.stl"))
+            s = piece.bounding_box().size
+            info["시험조각"] = {"크기_mm": [round(s.X, 1), round(s.Y, 1), round(s.Z, 1)],
+                             "최대무게_g": round(piece.volume / 1000 * PLA_DENSITY, 1)}
+            extra.append(f"시험 조각: {out / '시험조각.stl'} ({' x '.join(map(str, info['시험조각']['크기_mm']))} mm, "
+                         f"최대 {info['시험조각']['최대무게_g']} g). 전체를 뽑기 전에 이것부터 뽑아 맞춰 보세요.")
 
     title = f"{name} v{number}"
-    fill = {  # HTML 자리는 html.escape, 스크립트 자리는 JSON(</script> 끊김 방지)
-        "__TITLE__": html.escape(title),
-        "__TITLE_JS__": json.dumps(title).replace("<", "\\u003c"),
-        "__SUMMARY__": html.escape(f"최대 {info['최대무게_g']} g(PLA 꽉 채움 기준)"),
-        "__INFO_JS__": json.dumps(info, ensure_ascii=False).replace("<", "\\u003c"),
-        "__STL__": base64.b64encode((out / "model.stl").read_bytes()).decode(),
-    }
-    viewer = (ROOT / "viewer.html").read_text(encoding="utf-8")
-    page = re.sub("|".join(sorted(fill, key=len, reverse=True)), lambda m: fill[m.group()], viewer)  # 한 번에 치환
+    (out / "도면.svg").write_text(drawing(shape, title)[0], encoding="utf-8")
+    paper, sheet = drawing(shape, title, real=True)
+    (out / "도면_실제크기.svg").write_text(paper, encoding="utf-8")
+    info["종이도면_mm"] = [round(sheet[0]), round(sheet[1])]
+    fits = min(sheet) <= 200 and max(sheet) <= 287  # A4에서 여백 5mm씩 뺀 크기
+    extra.append(f"실제 크기 도면: {out / '도면_실제크기.svg'} ({info['종이도면_mm'][0]} x {info['종이도면_mm'][1]} mm, "
+                 + ("A4 한 장에 들어갑니다" if fits else "A4보다 큽니다. A3로 뽑거나 '포스터(나눠 찍기)'로 인쇄하세요")
+                 + "). 인쇄할 때 '실제 크기(100%)'를 고르세요.")
+    for hook in HOOKS:  # 하나가 실패해도 build는 끝까지 간다
+        try:
+            extra += __import__(hook).build_hook(out, shape, module, info) or []
+        except Exception as e:
+            extra.append(f"({hook} 건너뜀: {type(e).__name__}: {e})")
+    (out / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    page = render("viewer.html", title, info, out)
     (out / "preview.html").write_text(page, encoding="utf-8")
 
     note(path, f"v{number} 생성 {info['크기_mm']}")
     if info["조각수"] > 1:
-        print(f"주의: 조각이 {info['조각수']}개로 떨어져 있습니다.")
+        print(f"주의: 모델이 {info['조각수']}개 조각으로 나뉘어 있습니다.")
+    if before:
+        print(f"{before['버전']}과 바뀐 점: " + " / ".join(info["바뀐점"]))
+    print("\n".join(extra))
     print(f"v{number}: {out / 'preview.html'}")
+    if web_link("build"):
+        print(f"웹에서 고치고 출력 맡기기: {web_link('build')}")
+
+
+def cmd_diff(name, a="", b="", *_):
+    """두 버전에서 바뀐 점. 버전을 안 적으면 마지막 두 버전."""
+    path = project(name)
+    names = [d.name for d in versions(path)]
+    if len(names) < 2:
+        sys.exit("비교하려면 버전이 2개 이상 있어야 합니다.")
+    a, b = (a, b) if a and b else names[-2:]
+    if a not in names or b not in names:
+        sys.exit(f"버전을 찾을 수 없습니다. 있는 버전: {', '.join(names)}")
+    old, new = (json.loads((path / "versions" / v / "info.json").read_text(encoding="utf-8")) for v in (a, b))
+    print(f"{a} → {b} 바뀐 점")
+    print("\n".join("- " + t for t in changes(old, new)))
+
+
+def spec_tables():
+    """규격 사전을 분야별로 읽는다. 규격.json은 '부품', 규격/ 폴더는 파일 이름이 분야 이름."""
+    files = [("부품", ROOT / "규격.json")] + [(p.stem, p) for p in sorted((ROOT / "규격").glob("*.json"))]
+    tables, guides = {}, {}
+    for field, path in files:
+        table = json.loads(path.read_text(encoding="utf-8"))
+        guides[field] = table.pop("_안내", "")
+        tables[field] = table
+    return tables, guides
+
+
+def cmd_spec(*words):
+    """나사·건전지·전자 부품·가구·건축 자재 같은 흔한 규격 치수를 찾는다. 분야 이름을 넣으면 그 분야 전체."""
+    word = " ".join(words) or "목록"
+    tables, guides = spec_tables()
+    counts = ", ".join(f"{f}({len(t)})" for f, t in tables.items())
+    if word in ("목록", "전체"):
+        for field, table in tables.items():
+            print(f"[{field}] " + ", ".join(table))
+        print(f"\n분야: {counts}. 한 분야만 보려면 `spec 분야이름`, 하나만 찾으려면 `spec M4`.")
+        return
+    squash = lambda s: s.replace(" ", "").lower()
+    key, parts = squash(word), [w.lower() for w in word.split()]
+    found = [(f, k, v) for f, t in tables.items() for k, v in t.items() if f == word or key in squash(k)]
+    if not found:  # 붙여 쓴 말로 안 나오면 낱말이 모두 들어간 것을 찾는다 (예: 베어링 608)
+        found = [(f, k, v) for f, t in tables.items() for k, v in t.items() if all(p in squash(k) for p in parts)]
+    if not found:
+        print(f"'{word}'은(는) 사전에 없습니다. 실물을 재서 알려 주세요.\n분야: {counts}. `spec 분야이름` 또는 `spec 목록`으로 있는 것을 볼 수 있습니다.")
+        return
+    for field, name, values in found:
+        print(f"{name}: " + ", ".join(f"{k} {v}" + ("" if k == "메모" else "mm") for k, v in values.items()))
+    for field in dict.fromkeys(f for f, _, _ in found):
+        if guides[field]:
+            print(f"[{field}] {guides[field]}")
+
+
+def ask_worker(name):
+    """켜 둔 엔진에 build를 맡긴다. 엔진이 없거나 대답이 없으면 None."""
+    try:
+        info = json.loads(WORKER.read_text(encoding="utf-8"))
+        with socket.create_connection(("127.0.0.1", info["port"]), timeout=2) as conn:
+            conn.settimeout(300)
+            conn.sendall(json.dumps({"token": info["token"], "name": name}).encode("utf-8") + b"\n")
+            return json.loads(conn.makefile("rb").readline())
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def fast_build(name):
+    """3D 엔진을 켜는 데 4초쯤 걸린다. 엔진을 따로 켜 두고 거기서 만들어 두 번째부터는 1초 안에 끝낸다."""
+    reply = ask_worker(name)
+    if reply is None:
+        with contextlib.suppress(OSError):  # 옛 엔진이 끝나는 중이면 파일이 잠겨 있을 수 있다
+            WORKER.unlink(missing_ok=True)
+        child = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "worker", "-"], cwd=tempfile.gettempdir(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=os.name != "nt")
+        wait = time.time() + 60
+        while reply is None and child.poll() is None and time.time() < wait:
+            time.sleep(0.2)
+            reply = WORKER.exists() and ask_worker(name) or None
+    if reply is None:
+        return False  # 엔진을 켜 두지 못했다. 예전처럼 이 자리에서 만든다
+    print(reply["out"], end="")
+    sys.exit(reply["error"] or 0)
+
+
+def cmd_worker(*_):
+    """엔진을 켜 둔 채 build 요청을 기다린다. 일이 없거나 kcad.py가 바뀌면 스스로 꺼진다."""
+    import build123d  # noqa: F401  (미리 켜 두는 것이 목적)
+    me = Path(__file__).resolve()
+    stamp, token = me.stat().st_mtime, secrets.token_hex(16)
+    server = socket.create_server(("127.0.0.1", 0))  # 이 PC 안에서만 받는다
+    server.settimeout(IDLE)
+    WORKER.write_text(json.dumps({"port": server.getsockname()[1], "token": token}), encoding="utf-8")
+    try:
+        while True:
+            conn, _ = server.accept()
+            with conn:
+                if me.stat().st_mtime != stamp:
+                    break  # 도구가 바뀌었으면 옛 엔진은 끝낸다
+                conn.settimeout(5)
+                ask = json.loads(conn.makefile("rb").readline(10000))
+                if not secrets.compare_digest(str(ask.get("token")), token):
+                    continue
+                out, error = io.StringIO(), None
+                try:
+                    with contextlib.redirect_stdout(out):
+                        cmd_build(ask["name"])
+                except SystemExit as stop:
+                    error = str(stop.code or "") or None
+                except Exception as problem:  # model.py 안의 오류
+                    error = f"model.py 오류: {type(problem).__name__}: {problem}"
+                conn.sendall(json.dumps({"out": out.getvalue(), "error": error}).encode("utf-8") + b"\n")
+    except (OSError, ValueError):
+        pass  # 10분 동안 일이 없었거나 요청이 깨졌다
+    finally:
+        with contextlib.suppress(OSError):
+            if token in WORKER.read_text(encoding="utf-8"):
+                WORKER.unlink()
+
+
+def read_stl(stl):
+    data = stl.read_bytes()
+    return [struct.unpack_from("<12f", data, 84 + i * 50) for i in range(struct.unpack_from("<I", data, 80)[0])]
+
+
+def cross(u, v):
+    return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+
+def dot(u, v):
+    return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+
+
+def thinnest(stl, limit=1.2, samples=600):
+    """벽에서 안쪽으로 선을 쏴 마주 보는 면까지의 거리를 잰다. limit보다 얇은 곳 중 최솟값 mm(없으면 None).
+    면 가운데만 골라 재는 간이 점검이라, 좁은 곳을 놓칠 수 있다."""
+    tris = []
+    for f in read_stl(stl):
+        a, b, c = f[3:6], f[6:9], f[9:12]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        n = cross(u, v)
+        length = math.hypot(*n)
+        if length > 1e-9:
+            tris.append((a, b, c, u, v, [x / length for x in n]))
+    best = None
+    for a, b, c, _, _, n in tris[::max(1, len(tris) // samples)]:
+        d = [-x for x in n]
+        o = [(a[i] + b[i] + c[i]) / 3 + d[i] * 1e-4 for i in range(3)]
+        for p, _, _, u, v, m in tris:
+            if dot(n, m) > -0.8:  # 마주 보는 면만. 뾰족한 모서리를 벽으로 착각하지 않게
+                continue
+            h = cross(d, v)
+            det = dot(u, h)
+            if abs(det) < 1e-9:
+                continue
+            s = [o[i] - p[i] for i in range(3)]
+            q = cross(s, u)
+            x, y, t = dot(s, h) / det, dot(d, q) / det, dot(v, q) / det
+            if x >= 0 and y >= 0 and x + y <= 1 and 0 < t < limit - 0.01 and (best is None or t < best):
+                best = t
+    return best
 
 
 def overhang(stl):
     """받침 없이 뽑기 어려운 면(수직에서 45도 넘게 매달림, 바닥 면 제외)의 넓이 mm2."""
-    data = stl.read_bytes()
-    faces = [struct.unpack_from("<12f", data, 84 + i * 50) for i in range(struct.unpack_from("<I", data, 80)[0])]
+    faces = read_stl(stl)
     floor = min(z for f in faces for z in f[5::3])
     total = 0.0
     for f in faces:
@@ -259,35 +646,175 @@ def overhang(stl):
     return total
 
 
+REFERENCE_ONLY = "※ 참고용 간이 점검입니다. 안전을 보증하지 않습니다. 사람이나 무거운 물건을 받치는 부품은 반드시 시험 출력으로 확인하세요."
+# 버티는 힘 계산에 쓰는 낮춰 잡은 가정값(MPa). 재료 시험값이 아니다.
+ALLOWED = {"PLA": 10, "PETG": 8, "ABS": 6}
+# 휘는 정도 계산에 쓰는 낮춰 잡은 가정값(MPa). 출력물은 원재료보다 무르다고 보았다.
+STIFF = {"PLA": 2300, "PETG": 1500, "ABS": 1600}
+MATERIALS = [
+    "PLA: 단단하지만 충격에 깨지기 쉽고 열에 약함(약 55℃부터 물러짐). 실내 소품용.",
+    "PETG: 조금 덜 단단하지만 질김(약 70℃). 걸이·생활 부품용.",
+    "ABS: 열에 강함(약 90℃). 출력이 까다로워 업체에 맡기는 것을 권장.",
+]
+
+
+def hull(points):
+    """바닥에 닿는 점들의 바깥 테두리(반시계 방향)."""
+    points = sorted(set(points))
+    if len(points) < 3:
+        return points
+    def half(seq):
+        out = []
+        for p in seq:
+            while len(out) > 1 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) <= (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]):
+                out.pop()
+            out.append(p)
+        return out[:-1]
+    return half(points) + half(points[::-1])
+
+
+def tipping(stl, load=None):
+    """무게중심이 바닥 테두리 안에 있는지 보고, 몇 도 기울면 넘어가는지 계산한다."""
+    faces = read_stl(stl)
+    floor = min(z for f in faces for z in f[5::3])
+    volume, center = 0.0, [0.0, 0.0, 0.0]
+    for f in faces:
+        a, b, c = f[3:6], f[6:9], f[9:12]
+        v = dot(a, cross(b, c)) / 6
+        volume += v
+        for i in range(3):
+            center[i] += v * (a[i] + b[i] + c[i]) / 4
+    if volume <= 0:
+        return None
+    center = [x / volume for x in center]
+    what = "물건만 놓았을 때"
+    mass = volume / 1000 * PLA_DENSITY  # g. 속을 꽉 채운 PLA로 본 무게
+    if load:
+        own, extra = mass, load["kg"] * 1000
+        center = [(center[i] * own + load["위치"][i] * extra) / (own + extra) for i in range(3)]
+        what = f"{load.get('이름', '물건')} {extra:.0f}g을 올렸을 때"
+        mass = own + extra
+    edge = hull([(round(f[i], 2), round(f[i + 1], 2)) for f in faces for i in (3, 6, 9) if f[i + 2] <= floor + 0.05])
+    if len(edge) < 3:
+        return "넘어짐: 바닥에 닿는 면이 거의 없어 혼자 서기 어렵습니다."
+    margin = min(((b[0] - a[0]) * (center[1] - a[1]) - (b[1] - a[1]) * (center[0] - a[0])) / math.dist(a, b)
+                 for a, b in zip(edge, edge[1:] + edge[:1]))
+    if margin <= 0:
+        return f"넘어짐: {what} 무게중심이 바닥 밖이라 넘어집니다."
+    angle = math.degrees(math.atan2(margin, max(center[2] - floor, 0.001)))
+    verdict = "쉽게 넘어질 수 있습니다" if angle < 10 else "보통입니다" if angle < 25 else "안정적인 편입니다"
+    # 맨 위를 옆으로 미는 힘 × 높이 = 무게 × (무게중심에서 바닥 테두리까지 거리) 일 때 넘어가기 시작한다
+    top = max(z for f in faces for z in f[5::3]) - floor
+    push = mass * margin / max(top, 0.001)
+    return (f"넘어짐: {what} 약 {angle:.0f}도 기울면 넘어갑니다({verdict}). 무게중심 높이 약 {center[2] - floor:.0f}mm, "
+            f"맨 위를 옆으로 약 {push:.0f}g의 힘으로 밀면 넘어가기 시작합니다(속을 꽉 채운 PLA 기준 어림).")
+
+
+def holding(arm):
+    """막대(판 또는 둥근 봉)에 무게가 걸린다고 보고 견딜 무게·처짐·여유를 어림한다(보 공식).
+
+    arm: 길이, 그리고 판이면 폭·두께, 둥근 봉이면 지름. "받침": "양쪽"이면 양 끝을 받치고 가운데에 무게,
+    없으면 한쪽만 고정하고 끝에 무게. "kg"을 적으면 그 무게에서의 여유와 처짐도 낸다.
+    """
+    name, length = arm.get("이름", "팔"), arm["길이"]
+    if "지름" in arm:
+        size, word, power = arm["지름"], "지름을", 3
+        z, inertia = math.pi * size ** 3 / 32, math.pi * size ** 4 / 64
+    else:
+        size, word, power = arm["두께"], "두께를", 2
+        z, inertia = arm["폭"] * size ** 2 / 6, arm["폭"] * size ** 3 / 12
+    both = arm.get("받침") == "양쪽"
+    k, bend = (4, 48) if both else (1, 3)
+    where = "가운데(양쪽 받침)" if both else "끝"
+    limit = {m: s * z * k / length / 9.8 for m, s in ALLOWED.items()}  # kg
+
+    def sag(m, kg):  # mm
+        return kg * 9.8 * length ** 3 / (bend * STIFF[m] * inertia)
+
+    found = [f"버티는 힘(어림): {name} {where}에 {', '.join(f'{m} {v:.1f}kg' for m, v in limit.items())} 안팎. "
+             "층 방향·속 채움·나사·벽 상태에 따라 훨씬 약할 수 있습니다."]
+    kg = arm.get("kg")
+    if kg:
+        line = f"여유(어림): {kg:g}kg을 걸면 " + ", ".join(f"{m} {v / kg:.1f}배(처짐 {sag(m, kg):.1f}mm)" for m, v in limit.items()) + ". 2배 이상을 권장합니다."
+        need = [f"{m} {size * (2 * kg / v) ** (1 / power):.1f}mm" for m, v in limit.items() if v < 2 * kg]
+        if need:
+            line += f" 2배가 되려면 {word} {', '.join(need)} 이상으로 하세요."
+        found.append(line)
+    else:
+        found.append("휘는 정도(어림): 위 무게를 걸면 " + ", ".join(f"{m} {sag(m, v):.1f}mm" for m, v in limit.items())
+                     + " 처집니다. 걸 무게를 알려 주시면 여유(몇 배 버티는지)도 계산합니다.")
+    found.append("오래 걸어 둘 때: 플라스틱은 시간이 지나면 서서히 늘어집니다. 계속 걸어 둘 무게는 위 값의 절반 이하로 잡고, "
+                 "더운 곳(차 안·창가)에는 PLA를 피하세요.")
+    return found
+
+
+def cmd_calc(length, width, thick, kg="", support="", *_):
+    """모델 없이 막대 하나만 빨리 계산한다. 둥근 봉은 폭 자리에 "봉", 두께 자리에 지름."""
+    arm = {"이름": "막대", "길이": float(length), "받침": support}
+    arm.update({"지름": float(thick)} if width == "봉" else {"폭": float(width), "두께": float(thick)})
+    if kg:
+        arm["kg"] = float(kg)
+    print("\n".join("- " + t for t in holding(arm)))
+    print(REFERENCE_ONLY)
+
+
+def diagnose(stl, module):
+    found = []
+    if len(read_stl(stl)) > 5000:
+        found.append("벽 두께: 모양이 복잡해 이 화면에서는 생략했습니다(AI에게 점검을 요청하세요).")
+    else:
+        found.append(wall_line(stl))
+    if module.get("MOUNT"):  # 벽·자석·끼움·접착처럼 혼자 서지 않는 물건
+        found.append(f"넘어짐: 혼자 세워 두는 물건이 아니라서({module['MOUNT']}) 계산하지 않았습니다.")
+    else:
+        line = tipping(stl, module.get("LOAD"))
+        if line:
+            found.append(line)
+    found += holding(module["ARM"]) if "ARM" in module else ["버티는 힘: 힘을 받는 부분이 정해지지 않아 계산하지 않았습니다."]
+    return found
+
+
+def wall_line(stl):
+    wall = thinnest(stl)
+    if wall is None:
+        return "벽 두께: 1.2mm보다 얇은 곳을 찾지 못했습니다."
+    return f"벽 두께: 약 {wall:.1f}mm인 곳이 있습니다(1.2mm 이상 권장)."
+
+
 def cmd_check(name, *_):
     path = project(name)
     done = versions(path)
     if not done:
-        sys.exit("build 먼저.")
+        sys.exit("먼저 build를 실행하세요.")
     info = json.loads((done[-1] / "info.json").read_text(encoding="utf-8"))
     size, area = info["크기_mm"], overhang(done[-1] / "model.stl")
     found = []
     if info["조각수"] > 1:
-        found.append(f"조각이 {info['조각수']}개로 떨어져 있습니다.")
-    if sorted(size)[0] < 1.2:
-        found.append("가장 얇은 방향이 1.2mm보다 작습니다.")
+        found.append(f"모델이 {info['조각수']}개 조각으로 나뉘어 있습니다.")
+    if "점검" not in info:
+        sys.exit("점검 내용이 없는 옛 버전입니다. build를 다시 실행하세요.")
+    for line in info["점검"]:
+        found.append(wall_line(done[-1] / "model.stl") if "이 화면에서는 생략" in line else line)
     if any(s > limit for s, limit in zip(sorted(size), (220, 220, 250))):
-        found.append("흔한 가정용 프린터(220×220×250mm)보다 큽니다. 나눠 뽑거나 업체에 확인하세요.")
+        found.append("일반 가정용 프린터의 출력 범위(220×220×250mm)를 넘습니다. 나눠서 출력하거나 업체에 확인하세요.")
     if area > 100:
-        found.append(f"받침이 필요할 수 있는 면이 약 {area / 100:.1f} cm2 있습니다.")
+        found.append(f"받침이 필요할 수 있는 면의 넓이는 약 {area / 100:.1f} cm2입니다.")
     print(f"{done[-1].name} 점검 ({' x '.join(map(str, size))} mm)")
-    print("\n".join("- " + t for t in found) or "- 자동 점검에서 걸린 것 없음")
-    print("벽 두께·틈·힘 받는 방향은 자동으로 못 봅니다. 설계지침.md 기준으로 AI가 확인하세요.")
+    print("\n".join("- " + t for t in found))
+    print("재료 안내")
+    print("\n".join("- " + t for t in MATERIALS))
+    print(REFERENCE_ONLY)
+    print("틈과 힘이 가해지는 방향은 자동으로 확인할 수 없습니다. AI가 설계지침.md에 따라 확인하도록 하세요.")
 
 
 def cmd_feedback(name, text="", *_):
     path = project(name)
     done = versions(path)
     if not done or not text:
-        sys.exit("버전이 있어야 하고 의견이 비면 안 됩니다.")
+        sys.exit("의견을 남기려면 만든 버전이 있어야 합니다. 의견도 입력해 주세요.")
     note(path, f"{done[-1].name} 의견: {text}")
     (path / "확정.txt").unlink(missing_ok=True)  # 새 의견이 오면 확정 해제
-    print(f"{done[-1].name}에 의견 기록. model.py를 고친 뒤 build 하세요.")
+    print(f"{done[-1].name}에 의견을 기록했습니다. model.py를 고친 뒤 build를 실행하세요.")
 
 
 def cmd_approve(name, version="", *_):
@@ -295,37 +822,85 @@ def cmd_approve(name, version="", *_):
     names = [d.name for d in versions(path)]
     version = version or (names[-1] if names else "")
     if version not in names:
-        sys.exit(f"없는 버전: {version}")
+        sys.exit(f"버전을 찾을 수 없습니다: {version}")
     (path / "확정.txt").write_text(version, encoding="utf-8")
     note(path, f"{version} 확정")
     print(f"{version} 확정")
 
 
-def cmd_order(name, *_):
+def cmd_order(name, count="1", material="PLA", color="", *_):
     path = project(name)
     mark = path / "확정.txt"
     if not mark.exists():
-        sys.exit("확정 전입니다. approve 먼저.")
+        sys.exit("아직 확정하지 않았습니다. 먼저 approve를 실행하세요.")
     out = path / "versions" / safe(mark.read_text(encoding="utf-8").strip())
     info = json.loads((out / "info.json").read_text(encoding="utf-8"))
     sheet = (
         f"[3D 프린트 견적 요청]\n물건: {name} ({info['버전']})\n"
         f"크기: {' x '.join(map(str, info['크기_mm']))} mm ({' x '.join(f'{v / 25.4:.2f}' for v in info['크기_mm'])} inch)\n부피: {info['부피_cm3']} cm3\n"
-        "재질: (PLA / PETG / ABS)\n색상:\n수량:\n납기:\n첨부: model.stl, model.step\n"
     )
+    try:  # 재료·수량·무게·시간·방향 어림
+        sheet += "\n".join(__import__("명령_출력").주문서(name, count, material, color)) + "\n납기:\n"
+    except Exception:
+        sheet += "재질: (PLA / PETG / ABS)\n색상:\n수량:\n납기:\n"
+    files = [f for f in ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "시험조각.stl")
+             if (out / f).exists()]
+    files += sorted(f.name for f in out.glob("*.stl") if f.name.startswith(("부품_", "조각_", "핀")))
+    sheet += f"첨부: {', '.join(files)}\n"
+    if "시험조각.stl" in files:
+        sheet += "요청: 시험조각.stl을 먼저 1개 뽑아 맞는지 확인한 뒤 본품을 진행해 주세요.\n"
     target = path / f"주문_{name}_{info['버전']}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(out / "model.stl", "model.stl")
-        z.write(out / "model.step", "model.step")
+        for f in files:
+            z.write(out / f, f)
         z.writestr("견적요청서.txt", sheet)
     note(path, f"{info['버전']} 주문 묶음 생성")
-    print(f"{target}\n업체에 직접 보내세요(자동 발송 없음). 업체 목록: vendors.json")
+    print(f"{target}\n자동으로 발송되지 않으니 업체에 직접 보내세요. 업체 목록: vendors.json")
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     commands = {k[4:]: v for k, v in globals().items() if k.startswith("cmd_")}
-    if len(sys.argv) < 3 or sys.argv[1] not in commands:
+    for extra_file in EXTRA_COMMANDS:  # 파일 하나가 깨져도 나머지 명령은 돌아간다
+        try:
+            commands.update({k[4:]: v for k, v in vars(__import__(extra_file)).items() if k.startswith("cmd_")})
+        except Exception as e:
+            print(f"({extra_file} 불러오기 실패: {type(e).__name__}: {e})", file=sys.stderr)
+    if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
-    commands[sys.argv[1]](*sys.argv[2:])
+    command, args = sys.argv[1], sys.argv[2:]
+
+    def run():
+        if command == "build" and args and not os.environ.get("KCAD_SLOW"):
+            fast_build(args[0])
+        try:
+            commands[command](*args)
+        except TypeError as e:  # 이름 같은 필수 값을 빼먹음
+            if "positional argument" not in str(e):
+                raise
+            sys.exit(__doc__)
+
+    started, result, error, seen = time.time(), "성공", "", io.StringIO()
+    try:
+        if command == "spec":  # 사전에 없던 이름을 남겨 다음에 채운다
+            with contextlib.redirect_stdout(seen):
+                run()
+        else:
+            run()
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            result, error = "실패", "값 빠짐" if e.code is __doc__ else str(e.code)[:200]
+        raise
+    except KeyboardInterrupt:  # serve를 사람이 끈 것
+        raise
+    except BaseException as e:
+        result, error = "실패", f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        if seen.getvalue():
+            print(seen.getvalue(), end="")
+            result = seen.getvalue() if result == "성공" else result
+        if command not in ("worker", "selftest"):
+            with contextlib.suppress(Exception):
+                __import__("명령_발전").기록(command, args, result, time.time() - started, error)

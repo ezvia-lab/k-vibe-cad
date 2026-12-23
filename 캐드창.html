@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__ · 맞춤 창</title>
+<style>
+:root{--bg:#171c22;--panel:#212830;--panel2:#2a323c;--line:#3a4551;--ink:#e7ecf1;--sub:#97a4b1;--main:#2bb5a3;--main-d:#22998a;--dim:#ffb454;--warn:#3a2c14}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template:auto auto minmax(0,1fr) auto/270px minmax(0,1fr) 300px;background:var(--bg);color:var(--ink);font:14px/1.5 Pretendard,"Malgun Gothic",system-ui,sans-serif;word-break:keep-all}
+#bar,#ribbon,#status{grid-column:1/-1;display:flex;align-items:center;gap:10px;background:var(--panel);border-bottom:1px solid var(--line)}
+#bar{padding:8px 14px}
+h1{font-size:16px;margin:0}
+.logo{width:12px;height:12px;border-radius:3px;background:var(--main)}
+.badge{padding:2px 10px;border-radius:99px;background:var(--warn);color:var(--dim);font-size:12px;font-weight:700}
+.sp{flex:1}
+button,select,input{font:inherit;color:var(--ink)}
+button{cursor:pointer;border:1px solid var(--line);border-radius:6px;background:var(--panel2);padding:6px 12px}
+button:hover{border-color:var(--main)}
+button.on{background:var(--main);border-color:var(--main);color:#08211e;font-weight:700}
+button.main{background:var(--main);border-color:var(--main);color:#08211e;font-weight:700}
+button.main:hover{background:var(--main-d)}
+select,input{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+:focus-visible{outline:2px solid var(--main);outline-offset:1px}
+#ribbon{padding:6px 14px;gap:0;flex-wrap:wrap;background:#1c2229}
+.grp{display:flex;align-items:center;gap:4px;padding:2px 14px 2px 0;margin-right:14px;border-right:1px solid var(--line)}
+.grp:last-child{border:0}
+.grp em{font-style:normal;font-size:12px;color:var(--sub);margin-right:4px}
+.grp label{display:flex;align-items:center;gap:6px;color:var(--sub);font-size:13px;margin-left:6px}
+input[type=range]{padding:0;width:110px;accent-color:var(--main)}
+aside{background:var(--panel);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+#left{border-right:1px solid var(--line)}
+#right{border-left:1px solid var(--line)}
+aside>*{flex-shrink:0}
+h2{font-size:13px;margin:0 0 8px;color:var(--sub);font-weight:700;letter-spacing:.02em}
+h2 b{margin-left:6px;padding:1px 8px;border-radius:99px;background:var(--warn);color:var(--dim);font-size:11px}
+#pro{display:flex;flex-direction:column;gap:8px}
+#params{display:flex;flex-direction:column;gap:6px}
+#params label{display:grid;grid-template-columns:1fr 84px 30px;align-items:center;gap:6px}
+#params input{width:100%;text-align:right}
+#params input.edited{border-color:var(--dim);color:var(--dim)}
+#params span{color:var(--sub);font-size:12px}
+.hint{margin:0;font-size:12px;color:var(--sub)}
+.msg{font-size:13px;color:var(--dim)}
+.msg:empty{display:none}
+#stage{position:relative;min-height:0;background:radial-gradient(circle at 50% 40%,#2c3540 0,#161b21 80%)}
+#view{position:absolute;inset:0;touch-action:none}
+#view canvas{display:block}
+#gizmo{position:absolute;left:10px;bottom:10px;width:92px;height:92px;pointer-events:none}
+#gizmo span{position:absolute;transform:translate(-50%,-50%);font-size:11px;font-weight:700}
+#dist{position:absolute;left:50%;top:12px;transform:translateX(-50%);padding:5px 14px;border-radius:99px;background:var(--dim);color:#2a1c04;font-size:13px;font-weight:700;white-space:nowrap}
+#dist:empty{display:none}
+.dim{font-size:12px;font-weight:700;background:#141920;color:var(--dim);border:1px solid var(--dim);border-radius:4px;padding:1px 7px;white-space:nowrap}
+#sheet{position:absolute;inset:0;overflow:auto;padding:20px;text-align:center}
+#paper{background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.5);max-width:none}
+#busy{position:absolute;inset:0;display:grid;place-items:center;background:rgba(10,13,17,.7);font-size:18px;font-weight:700}
+#facts{width:100%;border-collapse:collapse;font-size:13px}
+#facts td{padding:4px 0;border-bottom:1px solid var(--line);vertical-align:top}
+#facts td:first-child{color:var(--sub);width:86px}
+.notice{margin:0 0 8px;padding:8px 10px;border:1px solid var(--dim);border-radius:6px;background:var(--warn);color:var(--dim);font-weight:700;font-size:13px}
+section ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13px}
+#files{display:flex;flex-direction:column;gap:6px}
+#files a,.link{display:block;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--ink);text-decoration:none;font-size:13px}
+#files a:hover,.link:hover{border-color:var(--main)}
+#status{padding:4px 14px;border:0;border-top:1px solid var(--line);font-size:12px;color:var(--sub);gap:18px}
+#coord{font-family:Consolas,monospace;color:var(--ink);min-width:250px}
+.pilot{color:var(--dim)}
+dialog{width:min(420px,92vw);border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog h2{font-size:16px;color:var(--ink)}
+dialog form{display:flex;flex-direction:column;gap:10px}
+dialog label{display:grid;grid-template-columns:60px 1fr;align-items:center;gap:8px}
+.row{display:flex;justify-content:flex-end;gap:8px}
+[hidden]{display:none!important}
+@media (max-width:900px){body{height:auto;display:block}#stage{height:62dvh}#left,#right{border:0;border-top:1px solid var(--line)}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header id="bar">
+<b class="logo"></b><h1>__TITLE__</h1><span class="badge">맞춤 창 · 시범</span><span class="sp"></span>
+<label>단위 <select id="unit"></select></label>
+<button id="order" class="main">출력 맡기기</button>
+</header>
+<nav id="ribbon">
+<div class="grp"><em>화면</em><button id="tab-3d" class="on">3D 모형</button><button id="tab-2d">설계도</button></div>
+<div class="grp" data-for="3d"><em>보기</em><button data-view="iso">전체</button><button data-view="front">정면</button><button data-view="top">위</button><button data-view="side">옆</button></div>
+<div class="grp" data-for="3d"><em>표시</em><button id="t-dim" class="on">치수선</button><button id="t-grid" class="on">눈금</button><button id="t-edge" class="on">모서리선</button><button id="t-xray">투명</button></div>
+<div class="grp" data-for="3d"><em>도구</em><button id="measure">거리 재기</button><label>잘라 보기 <input type="range" id="cut" min="0" max="100" value="100"></label></div>
+<div class="grp" data-for="2d" hidden><em>도면</em><span id="sheets"></span><label>크기 <input type="range" id="zoom" min="30" max="300" value="100"></label></div>
+</nav>
+<aside id="left">
+<form id="pro">
+<h2>치수</h2>
+<div id="params"></div>
+<button class="main">입력한 값으로 다시 만들기</button>
+<button type="button" id="reset">처음 값으로</button>
+<span class="msg" id="msg2"></span>
+</form>
+<p class="hint">값을 바꾸고 "다시 만들기"를 누르면 새 버전이 만들어집니다. 바꾼 칸은 주황색으로 표시됩니다.</p>
+</aside>
+<main id="stage">
+<div id="view"></div>
+<div id="gizmo"></div>
+<span id="dist"></span>
+<div id="sheet" hidden><img id="paper" alt="설계도"></div>
+<div id="busy" hidden>새 버전을 만드는 중…</div>
+</main>
+<aside id="right">
+<section><h2>정보</h2><table id="facts"></table></section>
+<section><h2>간이 점검 <b>참고용</b></h2><p class="notice">__NOTICE__</p><ul>__CHECKS__</ul></section>
+<section><h2>앞 버전과 바뀐 점</h2><ul>__CHANGES__</ul></section>
+<section><h2>파일 받기</h2><div id="files"></div></section>
+</aside>
+<footer id="status"><span id="coord">X –  Y –  Z –</span><span>왼쪽 끌기 돌리기 · 오른쪽 끌기 옮기기 · 휠 확대</span><span class="sp"></span><span class="pilot">시범 화면 · 결제와 업체 전송은 아직 연결되지 않았습니다</span></footer>
+<dialog id="dlg"><form id="oform">
+<h2>출력 맡기기</h2>
+<p class="notice">시범 화면입니다. 결제와 업체 전송은 아직 연결되지 않았습니다. 지금은 이 PC에 주문 묶음(zip)만 만듭니다.</p>
+<label>수량 <input type="number" id="o-count" min="1" max="1000" value="1" required></label>
+<label>재료 <select id="o-mat"></select></label>
+<label>색 <input id="o-color" maxlength="20" placeholder="예: 흰색"></label>
+<p class="hint" id="o-est"></p>
+<p class="hint">이 버전을 확정하고 주문 묶음을 만듭니다. 정확한 금액은 업체 견적을 받은 뒤 정해집니다.</p>
+<div class="row"><button type="button" id="o-close">닫기</button><button class="main">주문 묶음 만들기</button></div>
+<span class="msg" id="o-msg"></span>
+<a class="link" id="o-zip" href="/file/주문.zip" download hidden>주문 묶음(zip) 받기</a>
+</form></dialog>
+<script type="module">
+import * as THREE from "three";
+import {STLLoader} from "three/addons/loaders/STLLoader.js";
+import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {CSS2DRenderer, CSS2DObject} from "three/addons/renderers/CSS2DRenderer.js";
+
+const $ = id => document.getElementById(id);
+const INFO = __INFO_JS__, FILES = __FILES_JS__, MATS = __MATS_JS__;
+const UNITS = {"mm":[1,1], "cm":[10,2], "m":[1000,4], "inch":[25.4,3], "feet":[304.8,3], "자":[303.03,3], "치":[30.303,2]};
+const num = (mm, u) => +(mm / UNITS[u][0]).toFixed(UNITS[u][1]);
+const show = (mm, u) => num(mm, u) + " " + u;
+const select = $("unit");
+Object.keys(UNITS).forEach(u => select.add(new Option(u)));
+select.value = localStorage.getItem("kcad-unit") || "mm";
+
+// ── 3D 화면 ──
+const box = $("view");
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.localClippingEnabled = true;
+box.appendChild(renderer.domElement);
+const labels = new CSS2DRenderer();
+Object.assign(labels.domElement.style, {position:"absolute", top:0, left:0, pointerEvents:"none"});
+box.appendChild(labels.domElement);
+const scene = new THREE.Scene();
+const geo = new STLLoader().parse(Uint8Array.from(atob("__STL__"), c => c.charCodeAt(0)).buffer);
+geo.computeBoundingBox();
+const origin = geo.boundingBox.getCenter(new THREE.Vector3());  // 가운데로 옮기기 전 자리(좌표 표시용)
+geo.center();
+geo.computeBoundingBox();
+geo.computeBoundingSphere();
+const r = geo.boundingSphere.radius, {min, max} = geo.boundingBox;
+const camera = new THREE.PerspectiveCamera(40, 1, r / 100, r * 100);
+camera.up.set(0, 0, 1);
+const cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), r * 2);  // 앞뒤 방향으로 자른다
+const skin = new THREE.MeshStandardMaterial({color:0x7fcfc4, roughness:0.55, metalness:0.05, side:THREE.DoubleSide, clippingPlanes:[cutPlane]});
+const mesh = new THREE.Mesh(geo, skin);
+const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({color:0x0c1f1d, clippingPlanes:[cutPlane]}));
+scene.add(mesh, edges, new THREE.HemisphereLight(0xffffff, 0x445566, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);  // 옆에서 비춰야 글자·홈이 보인다
+sun.position.set(-1, -0.6, 0.7);
+scene.add(sun);
+const grid = new THREE.GridHelper(r * 6, 30, 0x55667a, 0x303a46);
+grid.rotation.x = Math.PI / 2;
+grid.position.z = min.z - r * 0.01;
+scene.add(grid);
+const controls = new OrbitControls(camera, renderer.domElement);
+const VIEWS = {iso:[2.2, -2.7, 2], front:[0, -4, 0], top:[0, -0.001, 4], side:[4, 0, 0]};
+const look = name => { controls.target.set(0, 0, 0); camera.position.set(...VIEWS[name].map(n => n * r)); controls.update(); };
+look("iso");
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => look(b.dataset.view));
+
+// 치수선(가로·세로·높이)
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const gap = r * 0.18, orange = new THREE.LineBasicMaterial({color:0xffb454});
+const dims = [
+  ["가로", V(min.x, min.y, min.z), V(max.x, min.y, min.z), V(0, -gap, 0), max.x - min.x],
+  ["세로", V(max.x, min.y, min.z), V(max.x, max.y, min.z), V(gap, 0, 0), max.y - min.y],
+  ["높이", V(min.x, min.y, min.z), V(min.x, min.y, max.z), V(-gap, 0, 0), max.z - min.z],
+].map(([name, a, b, off, len]) => {
+  const c = a.clone().add(off), d = b.clone().add(off);
+  const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([a, c, b, d, c, d]), orange);
+  const el = document.createElement("div");
+  el.className = "dim";
+  const tag = new CSS2DObject(el);
+  tag.position.copy(c).lerp(d, 0.5);
+  scene.add(line, tag);
+  return {name, el, len, line, tag};
+});
+
+// 표시 켜고 끄기
+const toggle = (id, apply) => $(id).onclick = e => apply(e.target.classList.toggle("on"));
+toggle("t-dim", on => dims.forEach(d => d.line.visible = d.tag.visible = on));
+toggle("t-grid", on => grid.visible = on);
+toggle("t-edge", on => edges.visible = on);
+toggle("t-xray", on => { skin.transparent = on; skin.opacity = on ? 0.35 : 1; skin.depthWrite = !on; skin.needsUpdate = true; });
+$("cut").oninput = e => cutPlane.constant = e.target.value == 100 ? r * 2 : min.y + (max.y - min.y) * e.target.value / 100;
+
+// 방향 표시(왼쪽 아래 X·Y·Z)
+const gz = new THREE.WebGLRenderer({antialias:true, alpha:true});
+gz.setSize(92, 92);
+$("gizmo").appendChild(gz.domElement);
+const gScene = new THREE.Scene(), gCam = new THREE.PerspectiveCamera(40, 1, 0.1, 10);
+gCam.up.set(0, 0, 1);
+const axes = [["X", V(1, 0, 0), 0xff6b6b], ["Y", V(0, 1, 0), 0x6bd36b], ["Z", V(0, 0, 1), 0x6ba6ff]].map(([name, dir, color]) => {
+  gScene.add(new THREE.ArrowHelper(dir, V(0, 0, 0), 1, color, 0.28, 0.16));
+  const el = document.createElement("span");
+  el.textContent = name;
+  el.style.color = "#" + color.toString(16);
+  $("gizmo").appendChild(el);
+  return {el, tip: dir.clone().multiplyScalar(1.25)};
+});
+
+// 거리 재기·좌표 읽기
+const marks = new THREE.Group(), points = [], ray = new THREE.Raycaster();
+scene.add(marks);
+let measuring = false, down = [0, 0], dragging = false, pending = null;
+const hitAt = e => {
+  const rect = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, 1 - (e.clientY - rect.top) / rect.height * 2), camera);
+  return ray.intersectObject(mesh).find(h => cutPlane.distanceToPoint(h.point) >= 0);
+};
+const showDistance = () => $("dist").textContent = !measuring ? "" : points.length < 2 ? "거리를 잴 두 점을 누르세요" : "거리 " + show(points[0].distanceTo(points[1]), select.value);
+const clearMarks = () => { points.length = 0; marks.clear(); };
+$("measure").onclick = e => { measuring = e.target.classList.toggle("on"); clearMarks(); showDistance(); };
+renderer.domElement.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY]; dragging = true; });
+addEventListener("pointerup", () => dragging = false);
+renderer.domElement.addEventListener("pointerup", e => {
+  if (!measuring || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;  // 돌리는 중이면 무시
+  const hit = hitAt(e);
+  if (!hit) return;
+  if (points.length === 2) clearMarks();
+  const near = ["a", "b", "c"].map(k => new THREE.Vector3().fromBufferAttribute(geo.attributes.position, hit.face[k]))
+    .sort((p, q) => p.distanceTo(hit.point) - q.distanceTo(hit.point))[0];
+  const point = near.distanceTo(hit.point) < r * 0.04 ? near : hit.point;  // 모서리 끝이 가까우면 거기에 붙인다
+  points.push(point);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(r * 0.015), new THREE.MeshBasicMaterial({color:0xffb454}));
+  dot.position.copy(point);
+  marks.add(dot);
+  if (points.length === 2) marks.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), orange));
+  showDistance();
+});
+renderer.domElement.addEventListener("pointermove", e => {
+  if (dragging || pending) return;
+  pending = requestAnimationFrame(() => {
+    pending = null;
+    const hit = hitAt(e), u = select.value;
+    $("coord").textContent = hit ? ["x", "y", "z"].map(k => k.toUpperCase() + " " + num(hit.point[k] + origin[k], u)).join("  ") + "  " + u : "X –  Y –  Z –";
+  });
+});
+
+new ResizeObserver(() => {
+  const w = box.clientWidth, h = box.clientHeight;
+  if (!w || !h) return;
+  renderer.setPixelRatio(devicePixelRatio);
+  renderer.setSize(w, h);
+  labels.setSize(w, h);
+  camera.aspect = w / h;
+  camera.zoom = Math.min(1, w / h / 1.1);
+  camera.updateProjectionMatrix();
+}).observe(box);
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+  labels.render(scene, camera);
+  gCam.position.copy(camera.position).sub(controls.target).setLength(4.2);
+  gCam.lookAt(0, 0, 0);
+  gz.render(gScene, gCam);
+  for (const {el, tip} of axes) {
+    const p = tip.clone().project(gCam);
+    el.style.left = (p.x * 0.5 + 0.5) * 92 + "px";
+    el.style.top = (0.5 - p.y * 0.5) * 92 + "px";
+  }
+});
+
+// ── 왼쪽: 치수 넣기 ──
+const isLength = (k, v) => typeof v === "number" && !/각|개수|수량|배율/.test(k);
+const inputs = Object.entries(INFO["치수"]).map(([k, v]) => {
+  const label = document.createElement("label"), input = document.createElement("input"), unit = document.createElement("span");
+  input.type = typeof v === "number" ? "number" : "text";
+  input.step = "any";
+  input.oninput = () => input.classList.add("edited");
+  label.append(k + " ", input, unit);
+  $("params").append(label);
+  return {k, v, input, unit};
+});
+const fill = u => inputs.forEach(({k, v, input, unit}) => {
+  input.classList.remove("edited");
+  input.value = isLength(k, v) ? num(v, u) : v;
+  unit.textContent = isLength(k, v) ? u : k.includes("각") ? "°" : "";
+});
+$("reset").onclick = () => fill(select.value);
+$("pro").onsubmit = async e => {
+  e.preventDefault();
+  const u = select.value, changes = {};
+  for (const {k, v, input} of inputs) if (input.classList.contains("edited") && input.value !== "")
+    changes[k] = typeof v !== "number" ? input.value : isLength(k, v) ? +(input.value * UNITS[u][0]).toFixed(3) : +input.value;
+  if (!Object.keys(changes).length) return $("msg2").textContent = "바꾼 값이 없습니다.";
+  $("busy").hidden = false;
+  try {
+    const res = await fetch("/build", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(changes)});
+    if (res.ok) return location.reload();
+    $("msg2").textContent = await res.text() || "다시 만들지 못했어요.";
+  } catch { $("msg2").textContent = "연결이 끊겼습니다. python kcad.py serve 이름 으로 다시 열어 주세요."; }
+  $("busy").hidden = true;
+};
+
+// ── 오른쪽: 정보·파일 ──
+const span = v => [].concat(v);  // 어림은 [적게, 많게] 두 값으로 온다
+const hours = h => h < 1 ? Math.round(h * 60) + "분" : (Math.round(h * 10) / 10) + "시간";
+const range = (v, f) => { const [a, b = a] = span(v); return a === b ? f(a) : f(a) + "~" + f(b); };
+const won = v => Math.round(v).toLocaleString() + "원";
+const fact = (name, value) => { const row = $("facts").insertRow(); row.insertCell().textContent = name; row.insertCell().textContent = value; };
+const facts = () => {
+  const u = select.value, e = INFO["어림"];
+  $("facts").replaceChildren();
+  fact("크기", dims.map(d => num(d.len, u)).join(" × ") + " " + u);
+  fact("부피", INFO["부피_cm3"] + " cm³");
+  fact("무게", "최대 " + INFO["최대무게_g"] + " g (PLA로 속을 꽉 채웠을 때)");
+  fact("조각수", INFO["조각수"] + "개");
+  if (e) fact("출력 어림", `재료 약 ${e["재료_g"]} g · 출력 약 ${range(e["시간_h"], hours)} · 재료비 약 ${range(e["재료비_원"], won)} (${e["기준"]}, 참고용)`);
+  if (INFO["시험조각"]) fact("시험 조각", INFO["시험조각"]["크기_mm"].join(" × ") + " mm — 전체를 뽑기 전에 먼저 뽑아 맞춰 보세요");
+  for (const t of INFO["알림"] || []) fact("알림", t);
+};
+const NAMES = {"model.stl":"3D 프린트용 (STL)", "model.step":"캐드용 3D (STEP)", "도면.svg":"설계도: 정면·우측면·윗면 (SVG)", "도면_실제크기.svg":"실제 크기 도면 (100%로 인쇄)", "치수도면.svg":"구멍 치수 도면 (SVG)", "도면.dxf":"캐드용 도면 (DXF)", "시험조각.stl":"시험 조각 (STL)"};
+for (const f of FILES) {
+  const a = document.createElement("a");
+  a.href = "/file/" + encodeURIComponent(f);
+  a.download = INFO["버전"] + "_" + f;
+  a.textContent = NAMES[f] || f;
+  $("files").append(a);
+}
+
+// ── 설계도 화면 ──
+const SHEETS = [["도면.svg", "세 방향"], ["치수도면.svg", "구멍 치수"], ["도면_실제크기.svg", "실제 크기"]].filter(([f]) => FILES.includes(f));
+const paper = $("paper");
+const size = () => paper.style.width = (paper.dataset.real ? "" : $("zoom").value + "%");
+const sheet = (f, b) => {
+  paper.src = "/file/" + encodeURIComponent(f) + "?v=" + INFO["버전"];
+  document.querySelectorAll("#sheets button").forEach(x => x.classList.toggle("on", x === b));
+  if (f === "도면_실제크기.svg") paper.dataset.real = "1"; else delete paper.dataset.real;  // 실제 크기는 파일에 적힌 mm 그대로
+  size();
+};
+SHEETS.forEach(([f, name], i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.onclick = () => sheet(f, b);
+  $("sheets").append(b, " ");
+  if (!i) sheet(f, b);
+});
+$("zoom").oninput = () => { delete paper.dataset.real; size(); };
+const tab = id => {
+  for (const t of ["3d", "2d"]) {
+    $("tab-" + t).classList.toggle("on", t === id);
+    document.querySelectorAll(`[data-for="${t}"]`).forEach(g => g.hidden = t !== id);
+  }
+  $("sheet").hidden = id !== "2d";
+  for (const x of ["view", "gizmo", "dist"]) $(x).hidden = id !== "3d";
+};
+$("tab-3d").onclick = () => tab("3d");
+$("tab-2d").onclick = () => tab("2d");
+
+// ── 출력 맡기기(시범: 이 PC에 주문 묶음만 만든다) ──
+MATS.forEach(m => $("o-mat").add(new Option(m)));
+const estimate = () => {
+  const e = INFO["어림"], n = Math.max(1, +$("o-count").value || 1);
+  $("o-est").textContent = e && $("o-mat").value === "PLA"
+    ? `재료비 어림: 1개 약 ${range(e["재료비_원"], won)} × ${n}개 = 약 ${range(span(e["재료비_원"]).map(v => v * n), won)} (${e["기준"]}, 참고용이며 업체 견적 금액이 아닙니다)`
+    : "재료비 어림은 PLA 기준으로만 표시됩니다(참고용).";
+};
+$("o-count").oninput = $("o-mat").onchange = estimate;
+$("order").onclick = () => { estimate(); $("o-msg").textContent = ""; $("o-zip").hidden = true; $("dlg").showModal(); };
+$("o-close").onclick = () => $("dlg").close();
+$("oform").onsubmit = async e => {
+  e.preventDefault();
+  $("o-msg").textContent = "만드는 중…";
+  try {
+    const res = await fetch("/order", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({"수량": +$("o-count").value, "재료": $("o-mat").value, "색": $("o-color").value.trim()})});
+    $("o-msg").textContent = await res.text() || "만들지 못했어요.";
+    $("o-zip").hidden = !res.ok;
+  } catch { $("o-msg").textContent = "연결이 끊겼습니다."; }
+};
+
+// 단위 바꾸기
+const draw = () => {
+  const u = select.value;
+  dims.forEach(d => d.el.textContent = d.name + " " + show(d.len, u));
+  fill(u);
+  facts();
+  showDistance();
+};
+select.onchange = () => { localStorage.setItem("kcad-unit", select.value); draw(); };
+draw();
+// 숫자 키로 보기 바꾸기(1 전체, 2 정면, 3 위, 4 옆)
+addEventListener("keydown", e => {
+  if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  const name = {1:"iso", 2:"front", 3:"top", 4:"side"}[e.key];
+  if (name) look(name);
+});
+</script>
+</body>
+</html>

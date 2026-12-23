@@ -6,3 +6,15 @@ examples/*/기록.md
 examples/*/확정.txt
 examples/*/*.zip
 작업지시.md
+.worker.json
+.agents/
+reports/
+사용기록.jsonl
+의견_보내기.txt
+개선후보.md
+백업/
+자료/
+의견함.md
+바뀐점.md
+기준값_python.json
+재설계.md

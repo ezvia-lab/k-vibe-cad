@@ -5,37 +5,90 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TITLE__</title>
 <style>
-body{margin:0;font-family:system-ui,sans-serif;background:#f4f5f7;color:#111}
-header,footer{padding:12px 16px}
-h1{font-size:18px;margin:0}
-#view{height:62vh;touch-action:none}
-textarea{width:100%;box-sizing:border-box;height:70px;font:inherit}
-button{font:inherit;padding:10px 14px;margin:6px 6px 0 0}
-#view{position:relative}
-.dim{font-size:13px;background:#fff;border:1px solid #c2410c;color:#c2410c;border-radius:4px;padding:1px 6px;white-space:nowrap}
-select{font:inherit}
-#params{font-size:14px;margin:0 0 8px;color:#444}
-.tabs button.on{background:#2f8f83;color:#fff;border-color:#2f8f83}
-#params{display:flex;flex-wrap:wrap;gap:6px 14px;max-height:22vh;overflow:auto}
-#params input{width:90px;font:inherit}
+:root{--bg:#eef1f4;--card:#fff;--ink:#17212b;--sub:#66727f;--line:#dde3e9;--main:#14776b;--main-d:#0f5f56;--soft:#e6f3f1;--dim:#c2410c}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 340px;background:var(--bg);color:var(--ink);font:15px/1.5 Pretendard,"Malgun Gothic",system-ui,sans-serif;word-break:keep-all}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0;margin-right:auto}
+h1::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--main);margin-right:10px}
+.chip{padding:5px 12px;border-radius:99px;background:var(--bg);font-size:13px;color:var(--sub)}
+#size{color:var(--ink);font-weight:600}
+select{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.stage{position:relative;min-height:0;background:radial-gradient(circle at 50% 40%,#fff 0,#e9eef2 75%)}
+#view{position:absolute;inset:0;touch-action:none}
+#view canvas{display:block}
+#tools{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:center;padding:6px;background:rgba(255,255,255,.94);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px rgba(23,33,43,.12);font-size:13px}
+#tools i{width:1px;height:20px;background:var(--line);margin:0 4px}
+#tools label{display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--sub)}
+#cut{width:110px;accent-color:var(--main)}
+#dist{position:absolute;left:50%;top:14px;transform:translateX(-50%);padding:6px 14px;border-radius:99px;background:var(--ink);color:#fff;font-size:13px;white-space:nowrap}
+#dist:empty{display:none}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:10px 14px}
+button:hover{border-color:var(--main)}
+:focus-visible{outline:2px solid var(--main);outline-offset:2px}
+#tools button{border:0;padding:6px 12px;background:transparent}
+#tools button:hover{background:var(--soft)}
+#tools button.on{background:var(--main);color:#fff}
+.dim{font-size:12px;font-weight:600;background:#fff;color:var(--dim);border-radius:99px;padding:2px 9px;box-shadow:0 1px 6px rgba(23,33,43,.18);white-space:nowrap}
+aside{display:flex;flex-direction:column;gap:14px;padding:18px;background:var(--card);border-left:1px solid var(--line);overflow:auto}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--bg);border-radius:12px}
+.tabs button{border:0;background:transparent;color:var(--sub);padding:8px}
+.tabs button.on{background:var(--card);color:var(--main);font-weight:700;box-shadow:0 1px 4px rgba(23,33,43,.12)}
+#ai,#pro{display:flex;flex-direction:column;gap:10px}
+textarea{width:100%;min-height:130px;resize:vertical;font:inherit;padding:12px;border:1px solid var(--line);border-radius:12px}
+.main{background:var(--main);border-color:var(--main);color:#fff;font-weight:700}
+.main:hover{background:var(--main-d)}
+.msg{font-size:13px;color:var(--main)}
+.msg:empty{display:none}
+#params{display:flex;flex-direction:column;gap:8px}
+#params label{display:grid;grid-template-columns:1fr 100px 34px;align-items:center;gap:8px;font-size:14px}
+#params input{width:100%;font:inherit;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
+#params span{color:var(--sub);font-size:13px}
+.check{border-top:1px solid var(--line);padding-top:12px;font-size:13px}
+.check h2{font-size:15px;margin:0 0 8px}
+.check h2 b{margin-left:6px;padding:2px 10px;border-radius:99px;background:var(--dim);color:#fff;font-size:12px}
+.notice{margin:0 0 8px;padding:10px 12px;border:1px solid var(--dim);border-radius:10px;background:#fff4ed;color:#9a330a;font-weight:700}
+.check ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.check summary{cursor:pointer;margin:10px 0 6px;color:var(--sub)}
+aside>*{flex-shrink:0}
 [hidden]{display:none!important}
+@media (max-width:760px){body{height:auto;display:block}.stage{height:62dvh}aside{border-left:0;border-top:1px solid var(--line)}#tools i{display:none}}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
-<header><h1>__TITLE__</h1><div>단위 <select id="unit"></select> · <span id="size"></span> · __SUMMARY__</div></header>
+<header><h1>__TITLE__</h1>
+<label class="chip">단위 <select id="unit"></select></label><span class="chip" id="size"></span><span class="chip">__SUMMARY__</span>__WEB__</header>
+<main class="stage">
 <div id="view"></div>
-<footer>
-<div class="tabs"><button id="tab-ai" class="on">AI형</button> <button id="tab-pro">전문가형</button></div>
+<span id="dist"></span>
+<div id="tools">
+<button data-view="iso">전체</button><button data-view="front">정면</button><button data-view="top">위</button><button data-view="side">옆</button><i></i>
+<button id="measure">거리 재기</button><i></i>
+<label>잘라 보기 <input type="range" id="cut" min="0" max="100" value="100"></label>
+</div>
+</main>
+<aside>
+<div class="tabs"><button id="tab-ai" class="on">AI형</button><button id="tab-pro">전문가형</button></div>
 <div id="ai">
 <textarea id="memo" placeholder="고치고 싶은 점을 적어 주세요. 예: 더 두껍게, 구멍 2개 추가"></textarea>
-<button id="fix">의견 복사</button><button id="ok">이대로 확정 복사</button> <span id="msg"></span>
+<button id="fix">의견 복사</button><button id="ok" class="main">이대로 확정 복사</button><span class="msg" id="msg"></span>
 </div>
 <form id="pro" hidden>
 <div id="params"></div>
-<button>값대로 다시 만들기</button> <span id="msg"></span>
+<button class="main">입력한 값으로 다시 만들기</button><span class="msg" id="msg2"></span>
 </form>
-</footer>
+<section class="check">
+<h2>간이 점검 <b>참고용</b></h2>
+<p class="notice">__NOTICE__</p>
+<ul>__CHECKS__</ul>
+<details><summary>재료 안내</summary><ul>__MATERIALS__</ul></details>
+</section>
+<section class="check">
+<h2>앞 버전과 바뀐 점</h2>
+<ul>__CHANGES__</ul>
+</section>
+</aside>
 <script type="module">
 import * as THREE from "three";
 import {STLLoader} from "three/addons/loaders/STLLoader.js";
@@ -53,12 +106,15 @@ const geo = new STLLoader().parse(bytes.buffer);
 geo.center();
 geo.computeBoundingSphere();
 const r = geo.boundingSphere.radius;
-scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color:0x2f8f83})));
+renderer.localClippingEnabled = true;
+const cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), r * 2);  // 앞뒤 방향으로 자른다
+const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color:0x2a9d8f, roughness:0.6, side:THREE.DoubleSide, clippingPlanes:[cutPlane]}));
+scene.add(mesh);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.8);  // 옆에서 비춰야 글자·홈이 보인다
 sun.position.set(-1, -0.6, 0.7);
 scene.add(sun);
-scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({color:0x0d3b36})));
+scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({color:0x0d3b36, clippingPlanes:[cutPlane]})));
 camera.up.set(0, 0, 1);
 camera.position.set(r * 2.2, -r * 2.7, r * 2);
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -114,21 +170,20 @@ for (const id of ["ai", "pro"]) document.getElementById("tab-" + id).onclick = (
     document.getElementById(other).hidden = other !== id;
     document.getElementById("tab-" + other).classList.toggle("on", other === id);
   }
-  dispatchEvent(new Event("resize"));
 };
 
 document.getElementById("pro").onsubmit = async e => {
   e.preventDefault();
-  const msg = document.getElementById("msg");
-  if (!location.protocol.startsWith("http")) return msg.textContent = "python kcad.py serve 이름 으로 연 화면에서만 됩니다.";
+  const msg = document.getElementById("msg2");
+  if (!location.protocol.startsWith("http")) return msg.textContent = "python kcad.py serve 이름 명령으로 연 화면에서만 사용할 수 있어요.";
   const u = select.value, changes = {};
   for (const {k, v, input} of inputs) if (input.dataset.edited && input.value !== "")
     changes[k] = typeof v !== "number" ? input.value : isLength(k, v) ? +(input.value * UNITS[u][0]).toFixed(3) : +input.value;
   msg.textContent = "만드는 중…";
   try {
     const res = await fetch("/build", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(changes)});
-    if (res.ok) location.reload(); else msg.textContent = await res.text() || "실패했습니다.";
-  } catch { msg.textContent = "전문가형 화면은 python kcad.py serve 이름 으로 열어야 합니다."; }
+    if (res.ok) location.reload(); else msg.textContent = await res.text() || "다시 만들지 못했어요.";
+  } catch { msg.textContent = "전문가형 화면은 python kcad.py serve 이름 명령으로 열어 주세요."; }
 };
 
 const select = document.getElementById("unit");
@@ -138,17 +193,74 @@ const draw = () => {
   dims.forEach(d => d.el.textContent = d.name + " " + show(d.len, u));
   document.getElementById("size").textContent = "크기 " + dims.map(d => show(d.len, u)).join(" × ");
   fill(u);
+  showDistance();
 };
+
+// 보기 방향, 두 점 거리 재기, 잘라 보기
+const VIEWS = {iso:[2.2, -2.7, 2], front:[0, -4, 0], top:[0, -0.001, 4], side:[4, 0, 0]};
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
+  camera.position.set(...VIEWS[b.dataset.view].map(n => n * r));
+  controls.update();
+});
+document.getElementById("cut").oninput = e => cutPlane.constant = e.target.value == 100 ? r * 2 : min.y + (max.y - min.y) * e.target.value / 100;
+
+const marks = new THREE.Group(), points = [], ray = new THREE.Raycaster();
+scene.add(marks);
+let measuring = false, down = [0, 0];
+const showDistance = () => {
+  document.getElementById("dist").textContent = !measuring ? "" : points.length < 2 ? "거리를 잴 두 점을 누르세요" : "거리 " + show(points[0].distanceTo(points[1]), select.value);
+};
+const clearMarks = () => { points.length = 0; marks.clear(); };
+document.getElementById("measure").onclick = e => {
+  measuring = !measuring;
+  e.target.classList.toggle("on", measuring);
+  clearMarks();
+  showDistance();
+};
+renderer.domElement.addEventListener("pointerdown", e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener("pointerup", e => {
+  if (!measuring || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;  // 돌리는 중이면 무시
+  const rect = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, 1 - (e.clientY - rect.top) / rect.height * 2), camera);
+  const hit = ray.intersectObject(mesh).find(h => cutPlane.distanceToPoint(h.point) >= 0);
+  if (!hit) return;
+  if (points.length === 2) clearMarks();
+  // 모서리 끝(꼭짓점)이 가까우면 거기에 붙인다
+  const near = ["a", "b", "c"].map(k => new THREE.Vector3().fromBufferAttribute(geo.attributes.position, hit.face[k]))
+    .sort((p, q) => p.distanceTo(hit.point) - q.distanceTo(hit.point))[0];
+  const point = near.distanceTo(hit.point) < r * 0.04 ? near : hit.point;
+  points.push(point);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(r * 0.015), new THREE.MeshBasicMaterial({color:0xc2410c}));
+  dot.position.copy(point);
+  marks.add(dot);
+  if (points.length === 2) marks.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), red));
+  showDistance();
+});
 select.value = localStorage.getItem("kcad-unit") || "mm";
 select.onchange = () => { localStorage.setItem("kcad-unit", select.value); draw(); };
 draw();
 
 controls.target.set(0, 0, 0);
+// 바닥 눈금
+const grid = new THREE.GridHelper(r * 5, 20, 0xc3ccd4, 0xd9e0e6);
+grid.rotation.x = Math.PI / 2;
+grid.position.z = min.z - r * 0.01;
+scene.add(grid);
+// 창 크기에 맞추기(좁은 화면에서는 모형을 조금 줄인다)
+new ResizeObserver(() => {
+  const w = box.clientWidth, h = box.clientHeight;
+  renderer.setPixelRatio(devicePixelRatio);
+  renderer.setSize(w, h);
+  labels.setSize(w, h);
+  camera.aspect = w / h;
+  camera.zoom = Math.min(1, w / h / 1.1);
+  camera.updateProjectionMatrix();
+}).observe(box);
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); labels.render(scene, camera); });
 
 const copy = async text => {
   await navigator.clipboard.writeText(text);
-  document.getElementById("msg").textContent = "복사됨. 대화창이나 카톡에 붙여 주세요.";
+  document.getElementById("msg").textContent = "복사했어요. 대화창이나 카톡에 붙여 넣으세요.";
 };
 const TITLE = __TITLE_JS__;
 document.getElementById("fix").onclick = () => copy(TITLE + " 의견: " + document.getElementById("memo").value);
