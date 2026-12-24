@@ -712,7 +712,7 @@ def cmd_laser(file="", *말들):
         새 = f.with_name(f.stem + "_정리.dxf")
         doc.saveas(str(새))
         print(f"고친 사본: {새} (겹친 선 {봄['겹침'] - 뒤['겹침']}개 지움, 0.5mm 안쪽 틈 {붙임}곳 붙임, 남은 열린 끝 {len(뒤['열림'])}곳). 원본은 그대로입니다.")
-    elif 봄["겹침"] or 봄["열림"]:
+    elif 봄["겹친도형"] or 봄["열림"]:
         print("'laser 파일 고치기'로 겹친 선을 지우고 0.5mm 안쪽 틈을 붙인 사본을 만들 수 있습니다.")
     print("업체마다 받는 선 색·레이어 약속이 다르니 맡기기 전에 물어보세요.")
 
@@ -728,12 +728,18 @@ def cmd_lasercut(name="", *말들):
         sys.exit("먼저 build로 물건을 만들어 주세요.")
     shape = import_step(str(본[-1] / "model.step"))
     b = shape.bounding_box()
-    말 = list(말들)
+    줄 = " ".join(말들).replace("=", " ")  # '커프 0.2', '커프=0.2', '커프0.2' 모두 받는다
+    값 = dict(re.findall(r"(높이|커프)\s*([\d.]+)(?:mm)?(?=\s|$)", 줄))
+    남은 = re.sub(r"(높이|커프)\s*[\d.]+(?:mm)?(?=\s|$)", "", 줄).strip()
+    if 남은:
+        sys.exit(f"못 알아들은 말: {남은} (예: lasercut {name} 높이 2 커프 0.1)")
     try:
-        z = b.min.Z + 값읽기(말[말.index("높이") + 1]) if "높이" in 말 else (b.min.Z + b.max.Z) / 2
-        커프 = 값읽기(말[말.index("커프") + 1]) if "커프" in 말 else 0.0
-    except (IndexError, ValueError) as e:
-        sys.exit(f"높이·커프 뒤에 숫자를 적어 주세요({e}).")
+        z = b.min.Z + float(값["높이"]) if "높이" in 값 else (b.min.Z + b.max.Z) / 2
+        커프 = float(값.get("커프", 0))
+    except ValueError:
+        sys.exit("높이·커프 뒤에 숫자를 적어 주세요.")
+    if 커프 > 1:
+        sys.exit(f"레이저가 태우는 폭은 보통 0.1~0.3mm입니다. {커프:g}mm가 맞는지 확인해 주세요.")
     면 = section(shape, Plane.XY.offset(z)).moved(Pos(0, 0, -z)).faces() if b.min.Z < z < b.max.Z else []
     if not 면:
         sys.exit(f"그 높이에는 자를 모양이 없습니다(높이 0~{b.size.Z:g}mm 안에서).")
