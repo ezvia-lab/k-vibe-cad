@@ -2564,11 +2564,15 @@ _도면단위 = {1: ("인치", 0.0254), 2: ("피트", 0.3048), 4: ("mm", 0.001),
 
 
 def _oda경로찾기():
-    """ODA File Converter 위치를 찾아 ezdxf에 알린다(환경 변수 KCAD_ODA 또는 흔한 설치 위치)."""
+    """ODA File Converter 위치를 찾아 ezdxf에 알린다(환경 변수 KCAD_ODA, projects/oda경로.txt, 흔한 설치 위치)."""
     import os
     import ezdxf
     후보 = [os.environ.get("KCAD_ODA", "")]
-    for 뿌리 in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""), os.environ.get("LOCALAPPDATA", ""), "D:\\_dl_oda\\app"):
+    try:  # 깃에서 빠지는 설정 파일(projects/oda경로.txt)에 변환기 경로를 한 줄로 적어 둘 수 있다
+        후보.append((_k().ROOT / "projects" / "oda경로.txt").read_text(encoding="utf-8-sig").strip())
+    except OSError:
+        pass
+    for 뿌리 in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""), os.environ.get("LOCALAPPDATA", "")):
         if 뿌리:
             후보 += [str(x) for x in Path(뿌리).glob("ODA/*/ODAFileConverter.exe")] + [str(Path(뿌리) / "ODAFileConverter.exe")]
     for c in 후보:
@@ -2578,7 +2582,7 @@ def _oda경로찾기():
     return ""
 
 
-def _pdf읽기(p, 축척, 쪽):
+def _pdf읽기(p, 축척, 쪽, 자료=None):
     """벡터 PDF에서 색·굵기별 선 길이(m)와 반복되는 글자(기호 이름) 개수를 센다. 축척 필요(예: 100 → 1:100)."""
     try:
         import pymupdf as fz
@@ -2603,34 +2607,52 @@ def _pdf읽기(p, 축척, 쪽):
     for d in page.get_drawings():
         c = d.get("color")
         if c is None:
+            if 자료 is not None:
+                for it in d["items"]:
+                    if it[0] == "l":
+                        자료.setdefault("회색", []).append([(it[1].x, it[1].y), (it[2].x, it[2].y)])
+                    elif it[0] == "re":
+                        r = it[1]
+                        자료.setdefault("회색", []).append([(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1), (r.x0, r.y0)])
             continue
         열쇠 = "색#%02x%02x%02x 굵기%.2f" % (*(int(round(v * 255)) for v in c[:3]), d.get("width") or 0)
         L = 0.0
+        조각 = []
         for it in d["items"]:
             if it[0] == "l":
                 L += math.dist((it[1].x, it[1].y), (it[2].x, it[2].y))
+                조각.append([(it[1].x, it[1].y), (it[2].x, it[2].y)])
             elif it[0] == "re":
                 r = it[1]
                 L += 2 * (r.width + r.height)
+                조각.append([(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1), (r.x0, r.y0)])
             elif it[0] == "c":
                 pts = [it[1], it[2], it[3], it[4]]
                 L += sum(math.dist((a.x, a.y), (b.x, b.y)) for a, b in zip(pts, pts[1:]))
+                조각.append([(a.x, a.y) for a in pts])
             elif it[0] == "qu":
                 q = it[1]
                 L += math.dist((q.ul.x, q.ul.y), (q.ur.x, q.ur.y)) * 2 + math.dist((q.ul.x, q.ul.y), (q.ll.x, q.ll.y)) * 2
+                조각.append([(q.ul.x, q.ul.y), (q.ur.x, q.ur.y), (q.lr.x, q.lr.y), (q.ll.x, q.ll.y), (q.ul.x, q.ul.y)])
         if L:
             길이[열쇠] = 길이.get(열쇠, 0) + L * 배
             가닥 += 1
-    글자 = {}
+            if 자료 is not None:
+                자료.setdefault("선", []).extend((열쇠, c_) for c_ in 조각)
+    글자, 낱말 = {}, []
     for w in page.get_text("words"):
         t = w[4].strip()
         if 1 <= len(t) <= 12 and not t.replace(",", "").replace(".", "").isdigit():
             글자[t] = 글자.get(t, 0) + 1
+            낱말.append((t, (w[0] + w[2]) / 2, (w[1] + w[3]) / 2, w[3] - w[1]))
     개수 = {k_: v for k_, v in 글자.items() if v >= 2}
+    if 자료 is not None:
+        자료["y아래"] = True
+        자료["점"] = [(t, x, y) for t, x, y, _h in 낱말 if t in 개수]
     return 개수, 길이, f"PDF {쪽}/{len(doc)}쪽, 축척 1:{축척:g}(말씀하신 값, 선 굵기·색별 길이이고 글자는 도면 안 글자 개수)", 0
 
 
-def _도면읽기(path, 단위="", 축척=None, 쪽=1):
+def _도면읽기(path, 단위="", 축척=None, 쪽=1, 자료=None):
     """DXF에서 블록 개수·레이어별 길이(m)를 센다. (개수dict, 길이dict, 단위말, 겹친선수)"""
     try:
         import ezdxf
@@ -2650,7 +2672,7 @@ def _도면읽기(path, 단위="", 축척=None, 쪽=1):
         except (OSError, ValueError, AttributeError) as e:
             raise ValueError(f"수량표를 읽지 못했습니다: {e}")
     if ext == ".pdf":
-        return _pdf읽기(p, 축척, 쪽)
+        return _pdf읽기(p, 축척, 쪽, 자료)
     if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".gif"):
         raise ValueError("그림·사진·PDF는 프로그램이 자동으로 못 셉니다. AI가 그림을 눈으로 보고 세어서 `qty 이름 AP=5 케이블=17m …`로 수량표를 만든 뒤 그 수량표로 견적을 냅니다(길이는 도면의 축척·치수선으로 환산하고, 센 결과를 사용자에게 보여 확인받습니다).")
     if ext == ".dwg":
@@ -2690,19 +2712,36 @@ def _도면읽기(path, 단위="", 축척=None, 쪽=1):
     개수, 길이, 본 = {}, {}, set()
     겹침 = 0
 
-    def 센다(layout, 곱, 깊이):
+    from ezdxf.math import Matrix44, Vec3
+
+    def 센다(layout, M, 깊이):
         for e in layout:
             if e.dxftype() != "INSERT":
                 continue
             이름 = e.dxf.name
             if 이름.startswith("*"):
                 continue
-            n = 곱 * max(1, getattr(e.dxf, "row_count", 1)) * max(1, getattr(e.dxf, "column_count", 1))
-            개수[이름] = 개수.get(이름, 0) + n
-            if 깊이 < 5 and 이름 in doc.blocks:
-                센다(doc.blocks[이름], n, 깊이 + 1)
+            행 = max(1, getattr(e.dxf, "row_count", 1))
+            열 = max(1, getattr(e.dxf, "column_count", 1))
+            칸들 = [e]
+            if 행 * 열 > 1:
+                try:
+                    칸들 = list(e.multi_insert())
+                except Exception:
+                    칸들 = [e] * (행 * 열)
+            for ie in 칸들:
+                try:
+                    m = Matrix44.chain(ie.matrix44(), M)
+                except Exception:
+                    m = M
+                개수[이름] = 개수.get(이름, 0) + 1
+                if 자료 is not None:
+                    q = m.transform(Vec3(0, 0, 0))
+                    자료.setdefault("점", []).append((이름, q.x, q.y))
+                if 깊이 < 5 and 이름 in doc.blocks:
+                    센다(doc.blocks[이름], m, 깊이 + 1)
 
-    센다(doc.modelspace(), 1, 0)
+    센다(doc.modelspace(), Matrix44(), 0)
     for e in doc.modelspace():
         if e.dxftype() not in _길이종류:
             continue
@@ -2719,6 +2758,11 @@ def _도면읽기(path, 단위="", 축척=None, 쪽=1):
         본.add(열쇠)
         L = sum(math.dist((a.x, a.y, a.z), (b.x, b.y, b.z)) for a, b in zip(점, 점[1:])) * 배
         길이[e.dxf.layer] = 길이.get(e.dxf.layer, 0) + L
+        if 자료 is not None:
+            자료.setdefault("선", []).append((e.dxf.layer, [(a.x, a.y) for a in 점]))
+    if 자료 is not None:
+        자료["y아래"] = False
+        _dxf회색(doc, 자료, 배)
     return 개수, 길이, 말, 겹침
 
 
@@ -2736,26 +2780,336 @@ def _읽기옵션(옵션):
                 out[key] = int(out[key] or 1)
     return (옵션[0] if 옵션 else ""), out["축척"], out["쪽"], out["이름"]
 
+# ---- 센 자리를 도면에 색·번호로 표시 + 이름 묶기(매핑) ----
+_점색 = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#008080", "#9a6324", "#800000",
+         "#808000", "#000075", "#d2308f", "#1b9e77"]
+_선색 = ["#2b8cbe", "#d95f02", "#1b7837", "#7570b3", "#c51b7d", "#8c6d31", "#00868b", "#b8860b",
+         "#6a3d9a", "#e31a1c", "#4d9221", "#35978f"]
+
+
+def _dxf회색(doc, 자료, 배):
+    """그림 바탕: 모델 공간의 모든 그림(블록 안 그림 포함)을 회색 선으로 모은다. 시간·점 수를 제한한다."""
+    import time
+    from ezdxf import path as ezpath
+    from ezdxf.disassemble import recursive_decompose
+    종류 = _길이종류 + ("CIRCLE", "ELLIPSE")
+    끝 = time.time() + 20
+    점수 = 0
+    회색 = 자료.setdefault("회색", [])
+    try:
+        for e in recursive_decompose(doc.modelspace()):
+            if e.dxftype() not in 종류:
+                continue
+            try:
+                pts = [(a.x, a.y) for a in ezpath.make_path(e).flattening(0.05 / max(배, 1e-9) if 배 else 1)]
+            except Exception:
+                continue
+            if len(pts) >= 2:
+                회색.append(pts)
+                점수 += len(pts)
+            if 점수 > 400000 or time.time() > 끝:
+                자료["회색잘림"] = True
+                break
+    except Exception:
+        자료["회색잘림"] = True
+
+
+_매핑기본 = "수량_매핑.json"
+
+
+def _매핑경로(경로=""):
+    return Path(경로) if 경로 else _k().ROOT / "projects" / _매핑기본
+
+
+def _매핑읽기(경로=""):
+    f = _매핑경로(경로)
+    if not f.exists():
+        return {"블록": {}, "선": {}}
+    d = json.loads(f.read_text(encoding="utf-8-sig"))
+    return {"블록": dict(d.get("블록", {})), "선": dict(d.get("선", {}))}
+
+
+def _이름바꿈(이름, 규칙):
+    import fnmatch
+    for 패턴, 품목 in 규칙.items():
+        if fnmatch.fnmatchcase(str(이름).lower(), str(패턴).lower()):
+            return 품목
+    return 이름
+
+
+def _매핑적용(개수, 길이, 매핑):
+    """매핑 파일의 규칙으로 이름을 합치고 '제외'는 따로 뺀다. → 개수, 길이, 제외개수, 제외길이"""
+    새개수, 새길이, 뺀개수, 뺀길이 = {}, {}, {}, {}
+    for n, v in 개수.items():
+        t = _이름바꿈(n, 매핑["블록"])
+        if t == "제외":
+            뺀개수[n] = 뺀개수.get(n, 0) + v
+        else:
+            새개수[t] = 새개수.get(t, 0) + v
+    for n, v in 길이.items():
+        t = _이름바꿈(n, 매핑["선"])
+        if t == "제외":
+            뺀길이[n] = 뺀길이.get(n, 0) + v
+        else:
+            새길이[t] = 새길이.get(t, 0) + v
+    return 새개수, 새길이, 뺀개수, 뺀길이
+
+
+def _묶음제안(개수, 매핑):
+    """같은 끝 이름(…$0$변기 → 변기)을 가진 서로 다른 블록 이름을 찾아 제안만 한다(저장하지 않는다). → {끝이름: (패턴, [이름들])}"""
+    그룹 = {}
+    for n in 개수:
+        if _이름바꿈(n, 매핑["블록"]) != n:
+            continue
+        m = re.search(r"[$|]", n)
+        끝 = re.split(r"[$|]", n)[-1].strip()
+        if m and 끝:
+            sep = n[len(n) - len(re.split(r"[$|]", n)[-1]) - 1]
+            그룹.setdefault((끝, sep), []).append(n)
+    return {k_[0]: ("*" + k_[1] + k_[0], v) for k_, v in 그룹.items() if len(v) >= 2}
+
+
+def _xml(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _수량그림(path, 개수, 길이, 제외개수, 제외길이, 자료, 매핑, 제목=""):
+    """센 블록마다 종류별 색·번호를 찍고(표의 개수 = 찍힌 번호 수), 센 선은 색, 못 센 것은 회색으로 SVG를 쓴다."""
+    점들 = []
+    for raw, x, y in 자료.get("점", []):
+        t = _이름바꿈(raw, 매핑["블록"])
+        점들.append((t, x, y))
+    선들 = [(_이름바꿈(n, 매핑["선"]), pts) for n, pts in 자료.get("선", [])]
+    y아래 = bool(자료.get("y아래"))
+    회색 = list(자료.get("회색", []))
+    모두 = [(x, y) for _t, x, y in 점들]
+    기하 = [q for pts in 회색 for q in pts] + [q for _t, pts in 선들 for q in pts]
+    모두 += 기하
+    if not 모두:
+        raise ValueError("그릴 위치 정보가 없습니다")
+    xs = sorted(q[0] for q in 모두)
+    ys = sorted(q[1] for q in 모두)
+    # 멀리 떨어진 낙서 하나 때문에 그림이 작아지지 않게 양끝 1%는 범위에서 뺀다(범위 밖 번호는 가장자리에 찍는다)
+    a, b = int(len(xs) * 0.01), max(int(len(xs) * 0.99) - 1, 0)
+    x0, x1, y0, y1 = xs[a], xs[b], ys[a], ys[b]
+    밖 = [0]
+    dx, dy = max(x1 - x0, 1e-9), max(y1 - y0, 1e-9)
+    W, H, 옆 = 1400, 1000, 420
+    sc = min((W - 60) / dx, (H - 60) / dy)
+
+    def T(x, y):
+        X = 30 + (x - x0) * sc
+        Y = (30 + (y - y0) * sc) if y아래 else (H - 30 - (y - y0) * sc)
+        return X, Y
+
+    def 점T(x, y):
+        X, Y = T(x, y)
+        cx, cy = min(max(X, 14), W - 14), min(max(Y, 14), H - 14)
+        if (cx, cy) != (X, Y):
+            밖[0] += 1
+        return cx, cy
+
+    def 선문(pts, 색, 굵기, 투명=1.0):
+        return '<polyline fill="none" stroke="%s" stroke-width="%s" stroke-opacity="%s" points="%s"/>' % (
+            색, 굵기, 투명, " ".join("%.1f,%.1f" % T(*q) for q in pts))
+
+    # 색 정하기
+    점이름 = sorted(개수, key=lambda n: -개수[n])
+    점색 = {n: _점색[i % len(_점색)] for i, n in enumerate(점이름)}
+    선이름 = sorted(길이, key=lambda n: -길이[n])
+    선색 = {n: (_선색[i] if i < len(_선색) else "#555555") for i, n in enumerate(선이름)}
+    g = ['<clipPath id="영역"><rect x="0" y="0" width="%d" height="%d"/></clipPath><g clip-path="url(#영역)">' % (W, H)]
+    g.append('<g id="회색" opacity="0.9">' + "".join(선문(pts, "#c4c4c4", 0.6) for pts in 회색) + "</g>")
+    g.append('<g id="센선">' + "".join(
+        선문(pts, 선색[t], 1.6) for t, pts in 선들 if t in 선색) + "</g>")
+    # 번호: 읽는 순서(위→아래, 왼→오)로 종류별 1..N
+    마크 = []
+    번호끝 = {}
+    순서 = sorted(((T(x, y)[1] // 25, T(x, y)[0], t, x, y) for t, x, y in 점들 if t in 점색))
+    for _r, _c, t, x, y in 순서:
+        번호끝[t] = 번호끝.get(t, 0) + 1
+        X, Y = 점T(x, y)
+        n = 번호끝[t]
+        r = 8 + 2 * (len(str(n)) - 1)
+        마크.append('<g class="mark" data-item="%s" data-n="%d"><circle cx="%.1f" cy="%.1f" r="%d" fill="%s" stroke="#fff" stroke-width="1"/>'
+                    '<text x="%.1f" y="%.1f" font-size="9" fill="#fff" text-anchor="middle" font-family="sans-serif" font-weight="bold">%d</text></g>'
+                    % (_xml(t), n, X, Y, r, 점색[t], X, Y + 3, n))
+    제외점 = []
+    for t, x, y in 점들:
+        if t == "제외":
+            X, Y = T(x, y)
+            제외점.append('<circle class="excluded" cx="%.1f" cy="%.1f" r="5" fill="none" stroke="#999" stroke-width="1"/>' % (X, Y))
+    g.append('</g>')
+    g.append('<g id="번호">' + "".join(마크) + "</g>")
+    g.append('<g id="제외">' + "".join(제외점) + "</g>")
+    # 범례
+    L = []
+    px = W + 15
+    yy = 36
+    L.append('<text x="%d" y="%d" font-size="16" font-weight="bold" font-family="sans-serif">%s</text>' % (px, yy, _xml(제목 or "센 자리 표시")))
+    yy += 26
+    L.append('<text x="%d" y="%d" font-size="12" fill="#555" font-family="sans-serif">색·이름·개수 (번호는 그림 속 번호와 같음)</text>' % (px, yy))
+    yy += 22
+    for n in 점이름:
+        L.append('<circle cx="%d" cy="%d" r="8" fill="%s"/><text x="%d" y="%d" font-size="13" font-family="sans-serif">%s  %d개 (1~%d)</text>'
+                 % (px + 8, yy - 4, 점색[n], px + 24, yy, _xml(n), 개수[n], 개수[n]))
+        yy += 22
+    if not 점이름:
+        L.append('<text x="%d" y="%d" font-size="13" fill="#888" font-family="sans-serif">센 블록이 없습니다</text>' % (px, yy))
+        yy += 22
+    yy += 8
+    L.append('<text x="%d" y="%d" font-size="12" fill="#555" font-family="sans-serif">센 선 길이(m, 색 = 레이어·굵기)</text>' % (px, yy))
+    yy += 20
+    for n in 선이름[:24]:
+        L.append('<rect x="%d" y="%d" width="16" height="4" fill="%s"/><text x="%d" y="%d" font-size="12" font-family="sans-serif">%s  %s m</text>'
+                 % (px, yy - 8, 선색[n], px + 24, yy, _xml(n)[:34], format(길이[n], ",.2f")))
+        yy += 19
+    if len(선이름) > 24:
+        기타 = sum(길이[n] for n in 선이름[24:])
+        L.append('<rect x="%d" y="%d" width="16" height="4" fill="#555555"/><text x="%d" y="%d" font-size="12" font-family="sans-serif">기타 %d개  %s m</text>'
+                 % (px, yy - 8, px + 24, yy, len(선이름) - 24, format(기타, ",.2f")))
+        yy += 19
+    yy += 8
+    L.append('<rect x="%d" y="%d" width="16" height="4" fill="#c4c4c4"/><text x="%d" y="%d" font-size="12" fill="#666" font-family="sans-serif">회색 = 세지 않은 그림</text>'
+             % (px, yy - 8, px + 24, yy))
+    yy += 19
+    if 밖[0]:
+        L.append('<text x="%d" y="%d" font-size="12" fill="#a33" font-family="sans-serif">그림 범위 밖 번호 %d개는 가장자리에 찍었습니다</text>' % (px, yy, 밖[0]))
+        yy += 19
+    if 제외개수 or 제외길이:
+        L.append('<text x="%d" y="%d" font-size="12" fill="#666" font-family="sans-serif">내가 제외한 것(회색):</text>' % (px, yy))
+        yy += 18
+        for n, v in 제외개수.items():
+            L.append('<text x="%d" y="%d" font-size="12" fill="#888" font-family="sans-serif">블록 %d개 (번호 없는 회색 동그라미)</text>' % (px + 10, yy, v))
+            yy += 17
+        for n, v in sorted(제외길이.items(), key=lambda a: -a[1])[:12]:
+            L.append('<text x="%d" y="%d" font-size="12" fill="#888" font-family="sans-serif">선 %s  %s m</text>' % (px + 10, yy, _xml(n)[:34], format(v, ",.2f")))
+            yy += 17
+    if 자료.get("회색잘림"):
+        L.append('<text x="%d" y="%d" font-size="11" fill="#a00" font-family="sans-serif">그림이 너무 커서 회색 바탕 일부를 줄였습니다</text>' % (px, yy + 4))
+        yy += 18
+    L.append('<text x="%d" y="%d" font-size="11" fill="#888" font-family="sans-serif">참고용, 안전을 보증하지 않습니다. 표의 개수 = 찍힌 번호 수.</text>' % (px, max(yy + 20, 60)))
+    h = max(H, yy + 50)
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
+           '<rect width="100%%" height="100%%" fill="#fff"/><rect x="%d" y="0" width="%d" height="%d" fill="#f6f6f6"/>%s%s</svg>'
+           % (W + 옆, h, W + 옆, h, W, 옆, h, "".join(g), "".join(L)))
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(svg, encoding="utf-8")
+    합 = sum(번호끝.values())
+    assert 합 == sum(개수.values()) and all(번호끝.get(n, 0) == 개수[n] for n in 개수), "표의 개수와 찍힌 번호 수가 다릅니다"
+    return str(out), 합
+
+
+def _읽기옵션표(옵션):
+    """옵션 말들 → dict(단위·축척·쪽·이름·매핑·그림·그림없음)"""
+    옵션 = list(옵션)
+    out = {"축척": None, "쪽": 1, "이름": "", "매핑": "", "그림": "", "그림없음": False}
+    if "그림없음" in 옵션:
+        옵션.remove("그림없음")
+        out["그림없음"] = True
+    for key in ("축척", "쪽", "이름", "매핑", "그림"):
+        if key in 옵션:
+            i = 옵션.index(key)
+            v = 옵션[i + 1] if i + 1 < len(옵션) else ""
+            옵션 = 옵션[:i] + 옵션[i + 2:]
+            out[key] = (_num(v) if key in ("축척", "쪽") else v)
+            if key == "쪽":
+                out[key] = int(out[key] or 1)
+    out["단위"] = 옵션[0] if 옵션 else ""
+    return out
+
+
+def cmd_map(*a):
+    """map 블록 *$변기 변기 | map 선 CEN 제외 | map 굵기 0.36 제외 | map 보기 | map 지우기 블록 패턴 — 이름 묶기·제외 결정을 파일에 저장."""
+    a = list(a)
+    경로 = ""
+    if a and a[0].lower().endswith(".json"):
+        경로 = a.pop(0)
+    f = _매핑경로(경로)
+    if not a or a[0] == "보기":
+        m = _매핑읽기(경로)
+        print(f"매핑 파일: {f}" + ("" if f.exists() else " (아직 없음)"))
+        for 종류 in ("블록", "선"):
+            if m[종류]:
+                print(f"{종류}:")
+                for p_, t in m[종류].items():
+                    print(f"  {p_} → {t}")
+        if not (m["블록"] or m["선"]):
+            print("저장된 결정이 없습니다. 예: map 블록 *$변기 변기 / map 선 CEN 제외 / map 굵기 0.36 제외")
+        return
+    if a[0] == "지우기":
+        if len(a) < 3:
+            return print("쓰는 법: map 지우기 블록|선 패턴")
+        m = _매핑읽기(경로)
+        종류 = "선" if a[1] in ("선", "굵기") else "블록"
+        if a[2] in m[종류]:
+            del m[종류][a[2]]
+            f.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+            return print(f"지웠습니다: {종류} {a[2]}")
+        return print("그런 결정이 없습니다. map 보기로 확인하세요")
+    if a[0] in ("블록", "선", "굵기") and len(a) >= 3:
+        종류 = "블록" if a[0] == "블록" else "선"
+        패턴 = a[1] if a[0] != "굵기" else "*굵기%.2f" % _num(a[1])
+        품목 = " ".join(a[2:])
+        m = _매핑읽기(경로)
+        m[종류][패턴] = 품목
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+        return print(f"저장했습니다: {종류} {패턴} → {품목}   (다음 takeoff·estimate부터 적용, 파일: {f})")
+    print("쓰는 법: map 블록 패턴 품목|제외 / map 선 패턴 품목|제외 / map 굵기 0.36 제외 / map 보기 / map 지우기 블록|선 패턴   (패턴에 * 사용 가능)")
+
+
+
+def _수량읽고매핑(file, 옵션):
+    """도면을 읽고 매핑 파일을 적용한다. → (옵션dict, 개수, 길이, 말, 겹침, 자료, 매핑, 제외개수, 제외길이, 원래개수)"""
+    o = _읽기옵션표(옵션)
+    자료 = {}
+    개수0, 길이0, 말, 겹침 = _도면읽기(file, o["단위"], o["축척"], o["쪽"], 자료)
+    매핑 = _매핑읽기(o["매핑"])
+    개수, 길이, 뺀개수, 뺀길이 = _매핑적용(개수0, 길이0, 매핑)
+    return o, 개수, 길이, 말, 겹침, 자료, 매핑, 뺀개수, 뺀길이, 개수0
+
 
 def cmd_takeoff(file="", *옵션):
-    """takeoff 도면.dxf [mm|cm|m|인치|피트] — 도면에서 블록 개수·레이어별 길이를 센다."""
+    """takeoff 도면.dxf [단위] [그림 파일.svg|그림없음] [매핑 파일.json] — 블록 개수·레이어별 길이를 세고, 센 자리를 색·번호로 그린 그림(SVG)을 만든다."""
     if not file:
-        return print("쓰는 법: takeoff 도면.dxf [단위]   (DXF만. DWG는 캐드에서 DXF로 저장)")
+        return print("쓰는 법: takeoff 도면.dxf [단위]   (DXF·DWG·벡터 PDF. 센 자리를 색·번호로 그린 수량표시.svg도 만듭니다)")
     try:
-        단위, 축척, 쪽, _ = _읽기옵션(옵션)
-        개수, 길이, 말, 겹침 = _도면읽기(file, 단위, 축척, 쪽)
+        o, 개수, 길이, 말, 겹침, 자료, 매핑, 뺀개수, 뺀길이, 개수0 = _수량읽고매핑(file, 옵션)
     except ValueError as e:
         return print(e)
     print(f"도면 단위: {말}")
+    규칙수 = len(매핑["블록"]) + len(매핑["선"])
+    if 규칙수:
+        print(f"저장된 결정 {규칙수}개를 적용했습니다(map 보기로 확인)")
     print("블록(기호) 개수:" if 개수 else "블록(기호)이 없습니다")
     for k_, v in sorted(개수.items(), key=lambda x: -x[1]):
         print(f"  {k_}: {v}개")
     print("레이어별 선 길이:" if 길이 else "선이 없습니다")
     for k_, v in sorted(길이.items(), key=lambda x: -x[1]):
         print(f"  {k_}: {v:,.2f}m")
+    if 뺀개수 or 뺀길이:
+        print("제외하기로 한 것(세지 않음): " + ", ".join([f"블록 {n} {v}개" for n, v in 뺀개수.items()] + [f"선 {n} {v:,.1f}m" for n, v in 뺀길이.items()]))
     if 겹침:
         print(f"같은 자리에 겹쳐 그린 선 {겹침}개는 한 번만 셌습니다")
-    print("도면에 그려진 만큼만 셉니다(여유 길이·수직 구간·그리지 않은 부분은 빠짐). 레이어·블록 이름이 제각각이면 어떤 것이 무엇인지 알려 주세요. " + REF)
+    제안 = _묶음제안(개수0, 매핑)
+    if 제안:
+        print("이름이 비슷한 블록이 있습니다(제안일 뿐, 자동으로 합치지 않았습니다. 같은 것이 맞으면 알려 주세요):")
+        for 끝, (패턴, 이름들) in 제안.items():
+            print(f"  '{끝}'으로 끝나는 {len(이름들)}종({sum(개수0[n] for n in 이름들)}개) → 합치려면: map 블록 {패턴} {끝}")
+    if o["그림없음"]:
+        pass
+    elif not 자료.get("점") and not 자료.get("선") and not 자료.get("회색"):
+        print("이 파일에는 도면 위치 정보가 없어 그림은 만들지 않았습니다(수량표 .json 등).")
+    else:
+        그림 = o["그림"] or str(_k().ROOT / "projects" / (o["이름"] or "수량_표시") / "수량표시.svg")
+        try:
+            f, 합 = _수량그림(그림, 개수, 길이, 뺀개수, 뺀길이, 자료, 매핑, "수량 표시: " + Path(file).stem)
+            print(f"센 자리 그림: {f}  (색·번호 {합}개, 표와 같은 수. 회색은 세지 않은 그림)")
+        except (ValueError, OSError) as e:
+            print(f"그림은 만들지 못했습니다: {e}")
+    print("도면에 그려진 만큼만 셉니다(여유 길이·수직 구간·그리지 않은 부분은 빠짐). 레이어·블록 이름이 제각각이면 어떤 것이 무엇인지 알려 주세요(map으로 저장). " + REF)
 
 
 def _견적계산(개수, 길이, 표):
@@ -2821,9 +3175,9 @@ def cmd_estimate(file="", 표파일="", *옵션):
         return
     if not file or not 표파일:
         return print("쓰는 법: estimate 도면.dxf 단가표.json [단위] [이름 저장이름]   처음이면 먼저 estimate 양식 (빈 단가표 만들기)")
-    단위, 축척, 쪽, 이름 = _읽기옵션(옵션)
     try:
-        개수, 길이, 말, 겹침 = _도면읽기(file, 단위, 축척, 쪽)
+        o, 개수, 길이, 말, 겹침, 자료, 매핑, 뺀개수, 뺀길이, _개수0 = _수량읽고매핑(file, 옵션)
+        이름 = o["이름"]
         표 = json.loads(Path(표파일).read_text(encoding="utf-8-sig"))
         줄, 합, 빠진블록, 빠진레이어, 빈칸 = _견적계산(개수, 길이, 표)
     except (ValueError, OSError, json.JSONDecodeError) as e:
@@ -2839,8 +3193,16 @@ def cmd_estimate(file="", 표파일="", *옵션):
         print("단가표에 없음(견적에서 빠짐): " + ", ".join([f"블록 {n} {v}개" for n, v in 빠진블록.items()] + [f"레이어 {n} {v:,.1f}m" for n, v in 빠진레이어.items()]))
     if 빈칸:
         print("단가·품이 0이라 금액이 안 잡힌 항목: " + ", ".join(빈칸))
+    if 뺀개수 or 뺀길이:
+        print("제외하기로 한 것(견적에서 뺌): " + ", ".join([f"블록 {n} {v}개" for n, v in 뺀개수.items()] + [f"선 {n} {v:,.1f}m" for n, v in 뺀길이.items()]))
     if 겹침:
         print(f"겹쳐 그린 선 {겹침}개는 한 번만 셌습니다")
+    if o["그림"] and (자료.get("점") or 자료.get("선")):
+        try:
+            f, 합 = _수량그림(o["그림"], 개수, 길이, 뺀개수, 뺀길이, 자료, 매핑, "수량 표시: " + Path(file).stem)
+            print(f"센 자리 그림: {f}")
+        except (ValueError, OSError) as e:
+            print(f"그림은 만들지 못했습니다: {e}")
     if 이름:
         import csv
         out = _k().ROOT / "projects" / 이름
@@ -2933,6 +3295,114 @@ def _수량표시험():
 
 
 # ------------------------------------------------------------------ 자체시험
+def _표시시험():
+    """가짜 도면으로 색·번호 그림과 매핑을 시험한다(실제 가게·도면 이름은 쓰지 않는다)."""
+    import ezdxf
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    doc = ezdxf.new("R2010")
+    doc.units = 4
+    for 이름 in ("AP", "XREF1$0$변기", "XREF2$0$변기", "ODF"):
+        doc.blocks.new(이름).add_circle((0, 0), 100)
+    msp = doc.modelspace()
+    for x in range(3):
+        msp.add_blockref("AP", (x * 1000, 0))
+    msp.add_blockref("XREF1$0$변기", (0, 2000))
+    msp.add_blockref("XREF2$0$변기", (1000, 2000))
+    msp.add_blockref("ODF", (5000, 0))
+    ar = msp.add_blockref("AP", (0, 4000))
+    ar.dxf.row_count = 2
+    ar.dxf.column_count = 3
+    ar.dxf.row_spacing = 500
+    ar.dxf.column_spacing = 500
+    for lay in ("케이블", "CEN"):
+        doc.layers.add(lay)
+    msp.add_line((0, 0), (6000, 0), dxfattribs={"layer": "케이블"})
+    msp.add_line((0, 1000), (6000, 1000), dxfattribs={"layer": "CEN"})
+    msp.add_circle((3000, 3000), 400)
+    dxf = d / "가짜.dxf"
+    doc.saveas(str(dxf))
+    svg = d / "x.svg"
+    m = d / "m.json"
+
+    def 센다(그림):
+        t = Path(그림).read_text(encoding="utf-8")
+        표 = {}
+        for it in re.findall(r'class="mark" data-item="([^"]+)"', t):
+            표[it] = 표.get(it, 0) + 1
+        return t, 표
+
+    import io
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        cmd_takeoff(str(dxf), "그림", str(svg), "매핑", str(m))
+    text = buf.getvalue()
+    assert "AP: 9개" in text, "배열·중첩 포함 개수"
+    assert "합치려면: map 블록 *$변기 변기" in text, "끝 이름 묶음은 제안만"
+    assert "\n  변기: " not in text, "확정 전에는 합치지 않는다"
+    t, 표 = 센다(svg)
+    assert 표.get("AP") == 9 and 표.get("ODF") == 1, "그림의 번호 수가 표와 같아야 함"
+    assert 표.get("XREF1$0$변기") == 1 and 표.get("XREF2$0$변기") == 1
+    assert "#c4c4c4" in t, "세지 않은 그림은 회색"
+    assert "서로" not in t
+    # 매핑 저장 → 합치기·제외
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_map(str(m), "블록", "*$변기", "변기")
+        cmd_map(str(m), "선", "CEN", "제외")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        cmd_takeoff(str(dxf), "그림", str(svg), "매핑", str(m))
+    text = buf.getvalue()
+    assert "\n  변기: 2개" in text, "확정한 뒤에만 합침"
+    assert "CEN" in text and "제외하기로 한 것" in text and "합치려면" not in text
+    t, 표 = 센다(svg)
+    assert 표.get("변기") == 2 and "XREF1$0$변기" not in 표, "합친 이름으로 번호"
+    assert "케이블" in t
+    # estimate에도 같은 결정이 적용되고 그림은 옵션일 때만
+    dan = d / "단가.json"
+    dan.write_text(json.dumps({"항목": [{"찾기": "블록:변기", "이름": "변기", "단위": "개", "자재단가": 1000}]}, ensure_ascii=False), encoding="utf-8")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        cmd_estimate(str(dxf), str(dan), "매핑", str(m))
+    assert "변기  2개" in buf.getvalue(), "estimate도 매핑 적용"
+    # 그림 없음 옵션
+    s2 = d / "y.svg"
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_takeoff(str(dxf), "그림없음", "그림", str(s2))
+    assert not s2.exists()
+    # PDF(PyMuPDF가 있을 때만): 가짜 벡터 PDF
+    try:
+        import pymupdf as fz
+    except ImportError:
+        try:
+            import fitz as fz
+        except ImportError:
+            fz = None
+    if fz is not None:
+        pdf = d / "가짜.pdf"
+        doc2 = fz.open()
+        pg = doc2.new_page(width=600, height=400)
+        pg.draw_line((50, 50), (550, 50), color=(0, 0, 0), width=0.5)
+        pg.draw_line((50, 100), (550, 100), color=(1, 0, 0), width=2.0)
+        for i in range(3):
+            pg.insert_text((100 + i * 100, 200), "MM")
+        pg.insert_text((100, 300), "TT")
+        pg.insert_text((300, 300), "TT")
+        doc2.save(str(pdf))
+        doc2.close()
+        sp = d / "p.svg"
+        mp = d / "mp.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_map(str(mp), "굵기", "2.0", "제외")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_takeoff(str(pdf), "축척", "100", "그림", str(sp), "매핑", str(mp))
+        tp, 표p = 센다(sp)
+        assert 표p.get("MM") == 3 and 표p.get("TT") == 2, "PDF 글자 번호 수"
+        assert "굵기0.50" in buf.getvalue() and "굵기2.00" not in buf.getvalue().split("제외하기로")[0], "PDF 굵기 제외"
+
+
 def 자체시험():
     import contextlib
     import io
@@ -3114,9 +3584,10 @@ def 자체시험():
         cmd_helix("100","300","3")
         cmd_note("12")
         cmd_moment("200","500")
-        cmd_takeoff(_견적시험()[0])
+        cmd_takeoff(_견적시험()[0], "그림없음")
         cmd_estimate(*_견적시험())
         _수량표시험()
+        _표시시험()
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
