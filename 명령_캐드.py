@@ -2411,6 +2411,89 @@ def cmd_uart(보레이트="", 바이트="", *_):
     print("프로토콜 오버헤드·대기시간은 반영하지 않았습니다. " + REF)
 
 
+# ------------------------------------------------------------------ 기본 물리·도형 2
+_DENS = {"철": 7.85, "강": 7.85, "스텐": 7.93, "알루미늄": 2.70, "구리": 8.96, "황동": 8.5, "납": 11.34,
+         "ABS": 1.04, "PLA": 1.24, "PETG": 1.27, "아크릴": 1.18, "나무": 0.5, "콘크리트": 2.4, "물": 1.0}
+
+
+def cmd_mass(재료="", 부피cm3="", *_):
+    """mass 철 100 — 재료와 부피(㎤)로 무게."""
+    d = _DENS.get(str(재료).upper() if str(재료).isascii() else 재료)
+    v = _num(부피cm3)
+    if d is None or not v or v <= 0:
+        return print("쓰는 법: mass 재료 부피cm3   예: mass 철 100   재료: " + " ".join(_DENS))
+    g = d * v
+    print(f"{재료} {v:g}cm³ (밀도 {d:g}g/cm³) = {g:.1f}g ({g / 1000:.3f}kg)")
+    print("밀도는 흔한 값이고 합금·채움률에 따라 다릅니다(3D 프린트는 채움%를 곱해 보세요). " + REF)
+
+
+def _pts(args):
+    pts = []
+    for a in args:
+        try:
+            x, y = (float(t) for t in str(a).split(","))
+        except ValueError:
+            return None
+        pts.append((x, y))
+    return pts if len(pts) >= 3 else None
+
+
+def cmd_centroid(*꼭짓점):
+    """centroid 0,0 4,0 4,3 0,3 — 다각형 무게중심(도심)과 넓이."""
+    p = _pts(꼭짓점)
+    if p is None:
+        return print("쓰는 법: centroid x,y x,y x,y …   예: centroid 0,0 4,0 4,3 0,3  (3점 이상, 순서대로)")
+    a = cx = cy = 0.0
+    for i in range(len(p)):
+        x0, y0 = p[i]
+        x1, y1 = p[(i + 1) % len(p)]
+        c = x0 * y1 - x1 * y0
+        a += c
+        cx += (x0 + x1) * c
+        cy += (y0 + y1) * c
+    a /= 2
+    if abs(a) < 1e-12:
+        return print("넓이가 0이라 도심을 구할 수 없습니다(점이 한 줄에 있음).")
+    cx /= 6 * a
+    cy /= 6 * a
+    print(f"도심 ({cx:.2f}, {cy:.2f}), 넓이 {abs(a):.2f}")
+    print("모양이 스스로 꼬이지(교차하지) 않게 순서대로 넣으세요. " + REF)
+
+
+def cmd_perim(*꼭짓점):
+    """perim 0,0 4,0 4,3 0,3 — 다각형 둘레."""
+    p = _pts(꼭짓점)
+    if p is None:
+        return print("쓰는 법: perim x,y x,y x,y …   예: perim 0,0 4,0 4,3 0,3")
+    L = sum(math.hypot(p[i][0] - p[(i + 1) % len(p)][0], p[i][1] - p[(i + 1) % len(p)][1]) for i in range(len(p)))
+    print(f"둘레 {L:.2f} (점 {len(p)}개, 닫힌 도형 기준)")
+    print("마지막 점에서 첫 점으로 이어 계산했습니다. " + REF)
+
+
+def cmd_tilt(각도="", 마찰계수="", *_):
+    """tilt 30 0.5 — 경사면에서 물건이 미끄러지는지."""
+    a, mu = _num(각도), _num(마찰계수)
+    if a is None or not mu or not (0 <= a < 90) or mu <= 0:
+        return print("쓰는 법: tilt 경사각도 마찰계수   예: tilt 30 0.5")
+    lim = math.degrees(math.atan(mu))
+    if a > lim:
+        msg = "미끄러집니다"
+    else:
+        msg = "미끄러지지 않습니다(정지 마찰 기준)"
+    print(f"경사 {a:g}°, 마찰계수 {mu:g}: 한계 각도 {lim:.1f}° → {msg}")
+    print("진동·젖음·표면 상태로 마찰계수는 크게 변합니다. 안전과 관련되면 시험이 필요합니다. " + REF)
+
+
+def cmd_friction(질량kg="", 마찰계수="", *_):
+    """friction 20 0.4 — 평면 위 물건을 밀 때 필요한 힘(마찰력)."""
+    m, mu = _num(질량kg), _num(마찰계수)
+    if not m or not mu or m <= 0 or mu <= 0:
+        return print("쓰는 법: friction 질량kg 마찰계수   예: friction 20 0.4")
+    N = m * 9.80665
+    print(f"수직 하중 {N:.1f}N, 마찰력 약 {mu * N:.1f}N (약 {mu * m:.1f}kgf) — 움직이기 시작하는 힘은 이보다 큽니다")
+    print("정지 마찰이 운동 마찰보다 큽니다. 마찰계수는 재질·표면에 따라 달라 시험값 확인. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2583,6 +2666,11 @@ def 자체시험():
         cmd_cap("1000","12")
         cmd_ledrow("12","3.2")
         cmd_uart("115200","1000")
+        cmd_mass("철","100")
+        cmd_centroid("0,0","4,0","4,3","0,3")
+        cmd_perim("0,0","4,0","4,3","0,3")
+        cmd_tilt("30","0.5")
+        cmd_friction("20","0.4")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2744,4 +2832,9 @@ def 자체시험():
     assert '저장 에너지 0.072J' in text, 'cap이 다릅니다'
     assert '3개 직렬' in text, 'ledrow이 다릅니다'
     assert '11520바이트/초' in text, 'uart이 다릅니다'
+    assert '= 785.0g' in text, 'mass이 다릅니다'
+    assert '도심 (2.00, 1.50), 넓이 12.00' in text, 'centroid이 다릅니다'
+    assert '둘레 14.00' in text, 'perim이 다릅니다'
+    assert '→ 미끄러집니다' in text, 'tilt이 다릅니다'
+    assert '마찰력 약 78.5N' in text, 'friction이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
