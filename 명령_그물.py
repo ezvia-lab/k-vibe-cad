@@ -3,6 +3,15 @@
 캐드 모양(면·모서리)으로 바꾸면 삼각형 수천 개부터 느려지거나 멈추므로, 고칠 자리의 삼각형만 엔진에 넣어 자르고
 나머지는 그대로 둔다. V는 언제나 (삼각형 수, 3, 3) 배열이고 단위는 mm.
 """
+import ast
+import contextlib
+import hashlib
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
 import numpy as np
 
 띠 = 1e-3  # 고칠 자리를 고를 때 두는 여유(mm)
@@ -674,3 +683,248 @@ def _한일(V, 일, 비, 알림):
     if 무엇 == "속비우기":
         return 속비우기(V, 일.get("두께", 2), 일.get("물빠짐", 3), 알림)
     raise ValueError(f"받은 3D 파일(삼각형 모양)에는 '{무엇}'을 할 수 없습니다. 글자·구멍·깎기·속비우기·나누기·크기 바꾸기는 됩니다.")
+
+
+# ---------------------------------------------------------------- 받은 모양을 고칠 수 있는 물건(작업 폴더)으로
+많은삼각형 = 5000  # 이보다 많으면 캐드 모양으로 바꾸지 않고 삼각형 그대로 다룬다
+_남길이름 = ("PRINTER", "SPLIT", "LOAD", "MOUNT", "ARM", "TEST", "중요", "도면정보", "원하는크기")
+_틀글 = '''# 남이 만든 3D 파일(STL·OBJ·GLB…)을 받아 고치는 작업입니다. 삼각형 모양 그대로 고칩니다.
+# 크기는 배율로, 글자·구멍·깎기·속 비우기는 아래 목록으로 남습니다. 받은 원본은 바뀌지 않습니다.
+PARAMS = {{"배율": {배율!r}}}
+SOURCE = {파일!r}
+{줄들}
+# --- 덧붙인 일: text·round·hollow 명령이 넣은 줄 ---
+덧붙인일 = {목록}
+
+
+def build():
+    import 명령_그물
+    return 명령_그물.캐드로(__file__)
+'''
+
+
+def _값(source, 이름, 기본=None):
+    """model.py 맨 바깥의 '이름 = 값'을 돌리지 않고 읽는다."""
+    답 = 기본
+    for n in ast.parse(source).body:
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == 이름:
+            with contextlib.suppress(ValueError):
+                답 = ast.literal_eval(n.value)
+    return 답
+
+
+def 그물판인가(source):
+    return "명령_그물.캐드로" in source or "받은 모양은 삼각형이" in source
+
+
+def _받은파일(path):
+    return next((path / f for f in ("받은모양.stl", "원본.stl") if (path / f).exists()), None)
+
+
+def 그물인가(path, source=None):
+    """받은 삼각형 파일이고, 사람이 build()를 따로 고쳐 쓰지 않은 작업이면 True."""
+    source = (path / "model.py").read_text(encoding="utf-8") if source is None else source
+    if _받은파일(path) is None:
+        return False
+    if 그물판인가(source):
+        return True
+    함수들 = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)]
+    if {f.name for f in 함수들} - {"load", "build"}:
+        return False
+    쓴말 = {x.id for f in 함수들 if f.name == "build" for x in ast.walk(f) if isinstance(x, ast.Name)}
+    return bool(쓴말) and 쓴말 <= {"scale", "load", "PARAMS", "덧붙이기", "_덧붙이기전", "덧붙인일"}
+
+
+def 그물model(source, path):
+    """받은 파일의 model.py를 삼각형 그대로 고치는 틀로 바꾼 글."""
+    if "명령_그물.캐드로" in source:
+        return source
+    목록 = _값(source, "덧붙인일", [])
+    남길 = [(k, _값(source, k)) for k in _남길이름]
+    return _틀글.format(배율=(_값(source, "PARAMS", {}) or {}).get("배율", 1.0), 파일=_받은파일(path).name,
+                     줄들="".join(f"{k} = {v!r}\n" for k, v in 남길 if v is not None),
+                     목록="[\n" + "".join(f"    {한!r},\n" for 한 in 목록) + "]" if 목록 else "[]")
+
+
+def 그물모양(path, source=None, 고르기=lambda 일: True):
+    """(삼각형 V, 알림들). 앞에서 해 둔 단계는 .그물 폴더에서 꺼내 쓴다."""
+    from 명령_출력 import 삼각형읽기
+    source = (path / "model.py").read_text(encoding="utf-8") if source is None else source
+    source = 그물model(source, path)
+    파일 = path / _값(source, "SOURCE", "받은모양.stl")
+    배율 = float(_값(source, "PARAMS", {}).get("배율", 1.0))
+    일들 = [한 for 한 in _값(source, "덧붙인일", []) if 고르기(한)]
+    if not 배율 > 0:
+        raise ValueError("배율은 0보다 커야 합니다.")
+    둘곳, 바탕 = path / ".그물", hashlib.md5(파일.read_bytes()).hexdigest() + repr(배율)
+    이름 = lambda k: 둘곳 / (hashlib.md5((바탕 + repr(일들[:k])).encode()).hexdigest()[:16] + ".npz")
+    V, 알림, 시작 = None, [], 0
+    for k in range(len(일들), -1, -1):
+        with contextlib.suppress(Exception):
+            담긴 = np.load(이름(k), allow_pickle=False)
+            V, 알림, 시작 = 담긴["V"], [str(x) for x in 담긴["n"]], k
+            break
+    if V is None:
+        V = 용접(np.asarray(삼각형읽기(파일), float).reshape(-1, 3, 3)) * 배율
+        if 부피(V) < 0:
+            V = V[:, ::-1]
+    for k, 한 in enumerate(일들[시작:], 시작 + 1):
+        V = 용접(_한일(V, 한, 배율 / 한.get("배율", 배율), 알림))
+        둘곳.mkdir(exist_ok=True)
+        np.savez(이름(k), V=V, n=np.array(알림, dtype=str))
+    for 옛 in sorted(둘곳.glob("*.npz"), key=lambda p: p.stat().st_mtime)[:-6]:
+        옛.unlink()
+    return V, 알림
+
+
+def 캐드로(파일):
+    """삼각형 모양을 캐드 모양으로(도면·단면 명령용). 삼각형이 많으면 까닭을 말하고 멈춘다."""
+    from build123d import Compound, Mesher
+
+    from 명령_받기 import _그림
+    V, _ = 그물모양(Path(파일).resolve().parent)
+    if len(V) > 많은삼각형:
+        sys.exit(f"받은 모양의 삼각형이 {len(V):,}개라 이 명령에 필요한 캐드 모양으로 바꾸지 않습니다. "
+                 "글자(text)·구멍(holes·drill)·깎기(trim)·속비우기(hollow)·나누기(split)·크기(set 높이=100)는 됩니다.")
+    with tempfile.TemporaryDirectory() as t:
+        _그림()._쓰기(V, Path(t) / "a.stl")
+        모양들 = Mesher().read(str(Path(t) / "a.stl"))
+    return 모양들[0] if len(모양들) == 1 else Compound(children=모양들)
+
+
+# ---------------------------------------------------------------- 출력판보다 크면 핀 구멍을 내어 나누기
+_핀구멍, _핀깊이 = 4.3, 8.2
+
+
+def _핀자리(V, 축, 값, 칸들):
+    """자르는 면(축=값)에서 핀 두 개가 들어갈 살 많은 자리. 칸들 = 다른 두 축의 (낮은, 높은)."""
+    from scipy.ndimage import distance_transform_edt
+    a, b = [i for i in range(3) if i != 축]
+    눈금 = max(0.8, max(hi - lo for lo, hi in 칸들) / 160)
+    us, vs = (np.arange(lo + 눈금 / 2 + 1e-4, hi, 눈금) for lo, hi in 칸들)
+    if len(us) < 3 or len(vs) < 3:
+        return []
+    E = np.eye(3)
+    칸, 높이, _, 부호 = 격자쏘기(V, E[a], E[b], E[축], us, vs)
+    칸, 높이, 부호 = map(np.asarray, (칸, 높이, 부호))
+    속 = np.ones(len(us) * len(vs), bool)
+    for 띄움 in (-_핀깊이 - 1.2, -4, 0.01, 4, _핀깊이 + 1.2):
+        위 = 높이 > 값 + 띄움
+        속 &= np.bincount(칸[위], 부호[위], len(속)) > 0.5
+    먼 = distance_transform_edt(np.pad(속.reshape(len(us), len(vs)), 1))[1:-1, 1:-1] * 눈금
+    ij = np.argwhere(먼 >= _핀구멍 / 2 + 1.2)
+    if not len(ij):
+        return []
+    점 = np.c_[us[ij[:, 0]], vs[ij[:, 1]]]
+    가운데 = 점.mean(0)
+    첫 = 점[np.argmax(((점 - 가운데) ** 2).sum(1))]
+    둘 = 점[np.argmax(((점 - 첫) ** 2).sum(1))]
+    답 = [첫] + ([둘] if np.hypot(*(둘 - 첫)) >= 10 else [])
+    return [np.insert(p, 축, 값) for p in 답]
+
+
+def 나누기(V, 판, 알림):
+    """판보다 큰 모양을 고르게 잘라 (조각들, 핀 수). 자른 면마다 핀 구멍 두 개."""
+    lo, hi = V.reshape(-1, 3).min(0), V.reshape(-1, 3).max(0)
+    몇 = [max(1, math.ceil((h - l) / p - 1e-6)) for l, h, p in zip(lo, hi, 판)]
+    # 자르는 면이 모양의 평평한 면이나 꼭짓점과 딱 겹치면 어긋나므로 아주 조금 비킨다
+    선 = [[l + (h - l) * k / n + (0.0137 if 0 < k < n else 0) for k in range(n + 1)] for l, h, n in zip(lo, hi, 몇)]
+    핀들, 못한 = [], 0
+    for 축 in range(3):
+        a, b = [i for i in range(3) if i != 축]
+        for 값 in 선[축][1:-1]:
+            for i in range(몇[a]):
+                for j in range(몇[b]):
+                    자리 = _핀자리(V, 축, 값, [선[a][i:i + 2], 선[b][j:j + 2]])
+                    핀들 += [(축, p) for p in 자리]
+                    못한 += not 자리
+    for 축, p in 핀들:
+        d = np.eye(3)[축]
+        V = 합치기(V, 기둥(p - d * _핀깊이, d, _핀구멍 / 2, 2 * _핀깊이, 32), 빼기=True)
+    조각들, 멀리 = [V], (hi - lo).max() + 50
+    for 축 in range(3):
+        새 = []
+        for 한 in 조각들:
+            남은 = 한
+            for 값 in 선[축][1:-1]:
+                아래 = 상자(lo - 멀리, np.where(np.arange(3) == 축, 값, hi + 멀리))
+                위 = 상자(np.where(np.arange(3) == 축, 값, lo - 멀리), hi + 멀리)
+                if 남은.reshape(-1, 3)[:, 축].min() >= 값 or not len(남은):
+                    continue
+                if 남은.reshape(-1, 3)[:, 축].max() <= 값:
+                    break
+                새.append(용접(합치기(남은, 위, 빼기=True)))
+                남은 = 용접(합치기(남은, 아래, 빼기=True))
+            새.append(남은)
+        조각들 = [한 for 한 in 새 if len(한)]
+    if 못한:
+        알림.append(f"자른 면 {못한}곳은 얇아서 맞춤 핀 구멍을 내지 못했습니다. 그 면은 접착제로 붙이세요.")
+    return 조각들, len(핀들)
+
+
+# ---------------------------------------------------------------- 새 버전 만들기(kcad build가 부른다)
+def 짓기(name):
+    import kcad
+    import 명령_받기 as 받기
+    path = kcad.project(name) if isinstance(name, str) else name
+    source = (path / "model.py").read_text(encoding="utf-8")
+    if _받은파일(path) is None:
+        sys.exit("받은 원본 파일(받은모양.stl)이 없어 다시 만들 수 없습니다. take로 다시 받아 주세요.")
+    글 = 그물model(source, path)
+    try:
+        V, 알림 = 그물모양(path, 글)
+    except ValueError as e:
+        sys.exit(str(e))
+    if 글 != source:
+        (path / "model.py").write_text(글, encoding="utf-8", newline="\n")
+    알림, g = list(알림), 받기._그림()
+    앞 = kcad.versions(path)
+    번 = int(앞[-1].name[1:]) + 1 if 앞 else 1
+    out = path / "versions" / f"v{번}"
+    out.mkdir(parents=True, exist_ok=True)
+    g._쓰기(V, out / "model.stl")
+    (out / "model.py").write_text(글, encoding="utf-8", newline="\n")
+    크기, 양, 수 = np.ptp(V.reshape(-1, 3), axis=0), abs(부피(V)), 받기.점검숫자(V)
+    점검 = [f"닫힘: 열린 변 {수['열린변']}개, 꼬인 변 {수['꼬인변']}개가 있습니다. 슬라이서에서 오류가 날 수 있으니 `inspect`로 살펴보세요."
+          if 수["열린변"] or 수["꼬인변"] else "닫힘: 열린 변과 꼬인 변이 없는 닫힌 모양입니다."]
+    if 수["조각수"] > 1:
+        점검.append(f"조각: 서로 떨어진 덩어리가 {수['조각수']}개입니다. 한꺼번에 출력하면 따로 놓입니다.")
+    with contextlib.suppress(Exception):
+        점검 += [줄 for 줄 in [받기.넘어짐줄(V)] if 줄]
+    점검 += [받기.벽줄(V), "받은 모양입니다: 처음 안쪽 구조·강도는 모릅니다. 힘을 받는 부품이면 시험 출력으로 확인하세요. " + 받기.REF]
+    info = {"버전": f"v{번}", "크기_mm": [round(float(v), 1) for v in 크기], "부피_cm3": round(양 / 1000, 1),
+            "최대무게_g": round(양 / 1000 * kcad.PLA_DENSITY, 1), "조각수": 수["조각수"], "치수": _값(글, "PARAMS", {}),
+            "점검": 점검, "바뀐점": [], "받은파일": {"이름": _받은파일(path).name, "삼각형": len(V)}}
+    분할 = _값(글, "SPLIT")
+    if 분할:
+        import 도우미
+        판, 판이름 = 도우미._출력판(분할, _값(글, "PRINTER"))
+        판말 = " x ".join(f"{v:g}" for v in 판)
+        if any(c > p + 1e-6 for c, p in zip(크기, 판)):
+            조각들, 핀수 = 나누기(V, 판, 알림)
+            for n, 한 in enumerate(조각들, 1):
+                g._쓰기(한 - [0, 0, 한[..., 2].min()], out / f"조각_{n}.stl")
+            핀말 = ""
+            if 핀수:
+                P, 면들 = 기둥(np.zeros(3), np.array([0, 0, 1.0]), 2.0, 16, 48)
+                g._쓰기(_삼각형(np.asarray(P, float), 면들), out / "핀.stl")
+                핀말 = f"과 핀.stl(핀 {핀수}개 뽑기)"
+            알림.append(f"{판이름}출력판 {판말}mm보다 커서 {len(조각들)}조각(조각_1.stl…){핀말}을 냈습니다.")
+            info["조각파일"] = len(조각들)
+        else:
+            알림.append(f"출력판 {판말}mm에 들어가 나누지 않았습니다.")
+    if 앞:
+        with contextlib.suppress(Exception):
+            info["바뀐점"] = kcad.changes(json.loads((앞[-1] / "info.json").read_text(encoding="utf-8")), info)
+    쪽 = out / "preview.html"
+    if len(V) < 받기.큰모양:
+        쪽.write_text(kcad.render("viewer.html", f"{path.name} v{번}", info, out), encoding="utf-8")
+    사진 = out / "사진_비스듬히.png"
+    g.찍기(V, 사진, g.VIEWS["비스듬히"], g.COLORS["민트"], 받기.사진크기, 받기.사진크기)
+    (out / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+    kcad.note(path, f"v{번} 만듦: {info['크기_mm']} mm (받은 모양 고치기)")
+    print(f"v{번}: {쪽 if 쪽.exists() else 사진}")
+    print(f"크기 {' x '.join(map(str, info['크기_mm']))} mm, 부피 {info['부피_cm3']} cm3, 조각 {수['조각수']}개")
+    for 줄 in 알림 + 점검[:-2]:
+        print("- " + 줄)
+    print("- 받은 삼각형 모양이라 치수 도면은 만들지 않았습니다. 사진과 미리보기로 확인하세요. " + 받기.REF)

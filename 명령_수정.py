@@ -130,21 +130,49 @@ def _고쳐짓기(path, source, 새source):
         sys.exit(f"그 값으로는 만들 수 없어 원래 값으로 되돌렸습니다. 이유: {이유}")
 
 
+def 그물크기말(path, source, 말들):
+    """받은 삼각형 모양: '높이=100' 같은 말을 '배율=…'로 바꾼다(모양이 찌그러지지 않게 전체를 같은 비율로)."""
+    import 명령_그물 as 그물
+    크기말 = [말 for 말 in 말들 if 말.partition("=")[0] in ("가로", "세로", "높이")]
+    if not 크기말:
+        return 말들
+    if len(말들) > 1:
+        sys.exit("받은 3D 파일은 비율을 지키며 크기를 바꾸니 가로·세로·높이 가운데 하나만 적어 주세요.")
+    k, _, v = 크기말[0].partition("=")
+    V = 그물.그물모양(path, source)[0].reshape(-1, 3)
+    지금 = float((V.max(0) - V.min(0))["가로 세로 높이".split().index(k)])
+    try:
+        새 = 값읽기(v, 지금)
+    except ValueError as e:
+        sys.exit(str(e))
+    if not 0 < 새 < 100000:
+        sys.exit(f"{k}은(는) 0보다 커야 합니다.")
+    배율 = float(그물._값(그물.그물model(source, path), "PARAMS", {}).get("배율", 1.0))
+    print(f"{k} {지금:.1f} → {새:.1f}mm (전체를 같은 비율로 {새 / 지금:.3g}배)")
+    return (f"배율={round(배율 * 새 / 지금, 6)}",)
+
+
 def cmd_set(name, *말들):
     """set 이름 두께=5 가로=3인치 … — 치수만 바꿔 다시 만든다."""
     path = kcad.project(name)
     source = (path / "model.py").read_text(encoding="utf-8")
+    import 명령_그물 as 그물
+    글 = source
+    if 그물.그물인가(path, source):
+        글, 말들 = 그물.그물model(source, path), 그물크기말(path, source, 말들)
     if not 말들:
         print(f"{name}에서 바꿀 수 있는 치수")
-        for k, v in _params(source).items():
+        for k, v in _params(글).items():
             print(f"- {k}: {v}")
+        if 글 is not source or 그물.그물인가(path, source):
+            print("- 가로·세로·높이: set 이름 높이=100처럼 하나를 적으면 비율을 지키며 전체가 그 크기로 바뀝니다")
         return
     try:
-        새, 옛 = 바꿀값(source, 말들)
-        새source = kcad.set_params(source, 새)
+        새, 옛 = 바꿀값(글, 말들)
+        새source = kcad.set_params(글, 새)
     except ValueError as e:
         sys.exit(str(e))
-    if 새source == source:
+    if 새source == 글:
         return print("이미 그 값입니다. 바뀐 것이 없습니다.")
     path = _작업폴더(name)
     if not kcad.versions(path):  # 견줄 앞 버전이 있어야 바뀐 곳을 보여 줄 수 있다
@@ -469,9 +497,16 @@ def cmd_holes(name="", *말들):
         return print("쓰는 법: holes 이름 [번호|모두|지름3.2] [지름=5 | 막기 | 자리=10,20]")
     path = kcad.project(name)
     source = (path / "model.py").read_text(encoding="utf-8")
-    구멍들 = holes_of(runpy.run_path(str(path / "model.py"))["build"]())
+    import 명령_그물 as 그물
+    받은그물 = 그물.그물인가(path, source)
+
+    def 찾기():
+        if 받은그물:  # 속 비우기·글자는 빼고 본다(글자 획·물빠짐을 구멍으로 세지 않게)
+            return 그물.구멍찾기(그물.그물모양(path, 고르기=lambda 일: 일["일"] in ("구멍바꾸기", "새구멍", "깎기"))[0])
+        return holes_of(runpy.run_path(str(path / "model.py"))["build"]())
+    구멍들 = 찾기()
     if not 구멍들:
-        return print("고칠 수 있는 둥근 구멍을 찾지 못했습니다(비스듬한 구멍과 STL 파일의 구멍은 찾지 못합니다. STEP 파일이면 됩니다).")
+        return print("고칠 수 있는 둥근 구멍을 찾지 못했습니다(비스듬한 구멍은 찾지 못합니다). 새로 뚫으려면 drill 이름 위 6처럼 하세요.")
     if not 말들:
         for n, h in enumerate(구멍들, 1):
             print(f"{n}. {h[0]} 지름 {h[1]:g}mm, 자리 ({h[2]:.1f}, {h[3]:.1f}), {'관통' if h.관통 else '막힘'} 깊이 {h[4]:.1f}mm")
@@ -513,8 +548,19 @@ def cmd_holes(name="", *말들):
     path = _작업폴더(name)
     if not kcad.versions(path):
         kcad.cmd_build(path.name)
-    _고쳐짓기(path, source, _구멍넣기(source, 일들))
-    남은 = holes_of(runpy.run_path(str(path / "model.py"))["build"]())
+    if 받은그물:
+        import 명령_심화 as 심화
+        글 = 그물.그물model(source, path)
+        배율 = float(그물._값(글, "PARAMS", {}).get("배율", 1.0))
+        새일 = []
+        for h, 일 in zip(고른, 일들):
+            한 = {"일": "구멍바꾸기", "축": int(h.축), "자리": 일["자리"], "높이": [round(float(x), 3) for x in h.높이], "지름": 일["지름"], "배율": 배율}
+            새일.append(한 | {k: 일[k] for k in ("새지름", "새자리") if k in 일})
+        새일 = json.loads(json.dumps(새일, default=float))  # numpy 숫자를 보통 숫자로
+        _고쳐짓기(path, source, 심화._덧넣기(글, 심화._덧목록(글) + 새일))
+    else:
+        _고쳐짓기(path, source, _구멍넣기(source, 일들))
+    남은 = 찾기()
     print(f"구멍 {len(일들)}개를 고쳤습니다(전 {len(구멍들)}개 → 지금 {len(남은)}개): "
           + ", ".join(f"지름 {h[1]:g} {n}개" for h, n in _세기(남은)))
     cmd_compare(path.name)

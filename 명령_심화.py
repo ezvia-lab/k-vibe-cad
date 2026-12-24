@@ -14,11 +14,12 @@ import traceback
 from pathlib import Path
 
 import kcad
+import 명령_그물 as 그물
 import 명령_수정 as 수정
 
 _덧표시 = "# --- 덧붙인 일: text·round·hollow 명령이 넣은 줄 ---"
 _덧찾기 = re.compile(re.escape(_덧표시) + r".*?덧붙인일 = (\[.*?\n\]|\[\])", re.S)
-_순서 = {"속비우기": 0, "둥글게": 1, "글자": 2}  # 글자를 먼저 새기면 둥글리기·속 비우기가 글자 모서리에서 깨진다
+_순서 = {"구멍바꾸기": 0, "새구멍": 0, "깎기": 0, "속비우기": 1, "둥글게": 2, "글자": 3}  # 글자를 먼저 새기면 둥글리기·속 비우기가 글자 모서리에서 깨진다
 
 
 # ---------------------------------------------------------------- 쉬운 오류
@@ -113,7 +114,13 @@ def _덧붙여짓기(name, 일=None, 뺄=None, 바꿀=lambda 옛: False):
     source = (kcad.project(name) / "model.py").read_text(encoding="utf-8")
     if _함수있나(source, "parts"):
         sys.exit("부품이 여러 개인 물건입니다. 어느 부품인지 정해 model.py의 parts() 안에서 글자·둥글게를 써야 합니다.")
-    목록 = _덧목록(source)
+    path = 수정._작업폴더(name)
+    글, 일 = source, 일 and dict(일)
+    if 그물.그물인가(path, source):  # 받은 삼각형 모양: 지금 크기를 같이 적어 두면 나중에 크기를 바꿔도 자리가 따라간다
+        글 = 그물.그물model(source, path)
+        if 일:
+            일["배율"] = float(그물._값(글, "PARAMS", {}).get("배율", 1.0))
+    목록 = _덧목록(글)
     if 뺄:
         번호 = [i for i, 한 in enumerate(목록) if 한["일"] == 뺄]
         if not 번호:
@@ -121,10 +128,9 @@ def _덧붙여짓기(name, 일=None, 뺄=None, 바꿀=lambda 옛: False):
         목록.pop(번호[-1])
     else:
         목록 = [한 for 한 in 목록 if not 바꿀(한)] + [일]
-    path = 수정._작업폴더(name)
     if not kcad.versions(path):
         kcad.cmd_build(path.name)
-    수정._고쳐짓기(path, source, _덧넣기(source, 목록))
+    수정._고쳐짓기(path, source, _덧넣기(글, 목록))
     try:
         수정.cmd_compare(path.name)
     except (Exception, SystemExit) as e:
@@ -213,6 +219,45 @@ def cmd_hollow(name="", *말들):
               "속은 받침 없이 비어 있으니 천장이 넓으면 처질 수 있습니다.")
 
 
+def cmd_drill(name="", 면="", 지름="", *말들):
+    """drill 이름 위 6 [깊이=10] [자리=10,20] | drill 이름 빼기 — 아무 면에나 구멍을 새로 뚫는다(깊이가 없으면 관통)."""
+    if not name or not 면:
+        return print("쓰는 법: drill 이름 위|아래|앞|뒤|왼쪽|오른쪽 지름 [깊이=10] [자리=오른쪽,위]  (자리는 면 가운데에서 잰 mm, 깊이가 없으면 관통)")
+    if 면 == "빼기":
+        return _덧붙여짓기(name, 뺄="새구멍")
+    if 면 not in _면말:
+        sys.exit("어느 면에 뚫을지 위·아래·앞·뒤·왼쪽·오른쪽 가운데 하나로 적어 주세요.")
+    일 = {"일": "새구멍", "면": _면말[면], "지름": _길이값(지름.removeprefix("지름").lstrip("="), "지름"), "깊이": 0, "자리": (0, 0)}
+    if 일["지름"] <= 0:
+        sys.exit("지름은 0보다 커야 합니다.")
+    for 말 in 말들:
+        k, _, v = 말.partition("=")
+        if k == "깊이" and v:
+            일["깊이"] = _길이값(v, "깊이")
+        elif k == "자리" and v.count(",") == 1:
+            try:
+                일["자리"] = tuple(round(수정.값읽기(x, 0), 3) for x in v.split(","))
+            except ValueError as e:
+                sys.exit(str(e))
+        elif k != "관통":
+            sys.exit(f"'{말}': 깊이=10, 자리=10,20으로 적어 주세요.")
+    _덧붙여짓기(name, 일)
+
+
+def cmd_trim(name="", 면="", 두께="", *_):
+    """trim 이름 아래 3 | trim 이름 빼기 — 한쪽 면을 평평하게 깎아 낸다(바닥 평평하게 하기에도 쓴다)."""
+    if not name or not 면:
+        return print("쓰는 법: trim 이름 위|아래|앞|뒤|왼쪽|오른쪽 두께  (예: trim 인형 아래 3 → 바닥을 3mm 깎아 평평하게)")
+    if 면 == "빼기":
+        return _덧붙여짓기(name, 뺄="깎기")
+    if 면 not in _면말:
+        sys.exit("어느 쪽을 깎을지 위·아래·앞·뒤·왼쪽·오른쪽 가운데 하나로 적어 주세요.")
+    두께 = _길이값(두께.removeprefix("두께").lstrip("="), "두께")
+    if 두께 <= 0:
+        sys.exit("깎을 두께는 0보다 커야 합니다.")
+    _덧붙여짓기(name, {"일": "깎기", "면": _면말[면], "두께": 두께})
+
+
 def _부피(name):
     done = kcad.versions(kcad.project(name))
     if not done:
@@ -266,8 +311,10 @@ def cmd_split(name="", *말들):
     else:
         값들 = {"SPLIT": True}
     source = (kcad.project(name) / "model.py").read_text(encoding="utf-8")
-    새 = _줄바꾸기(source, 값들)
-    if 새.strip() == source.strip():
+    받은그물 = 그물.그물인가(kcad.project(name), source)
+    글 = 그물.그물model(source, kcad.project(name)) if 받은그물 else source
+    새 = _줄바꾸기(글, 값들)
+    if 새.strip() == 글.strip():
         return print("이미 그렇게 되어 있습니다. 바뀐 것이 없습니다.")
     if not 끄기:
         import 도우미
@@ -276,10 +323,15 @@ def cmd_split(name="", *말들):
             프린터 = 값들.get("PRINTER") or kcad.model_printer(kcad.project(name) / "model.py")
             찾은 = kcad.printer_bed(str(프린터))[0] if 프린터 else None
             판 = 찾은[1] if 찾은 else 도우미.기본판
-        s = runpy.run_path(str(kcad.project(name) / "model.py"))["build"]().bounding_box().size
+        if 받은그물:
+            V = 그물.그물모양(kcad.project(name), source)[0].reshape(-1, 3)
+            크기 = [float(v) for v in V.max(0) - V.min(0)]
+        else:
+            s = runpy.run_path(str(kcad.project(name) / "model.py"))["build"]().bounding_box().size
+            크기 = [s.X, s.Y, s.Z]
         도우미.알림.clear()
-        if all(c <= p + 1e-6 for c, p in zip((s.X, s.Y, s.Z), 판)):
-            return print(f"물건({s.X:.0f} x {s.Y:.0f} x {s.Z:.0f} mm)이 출력판 {' x '.join(f'{v:g}' for v in 판)} mm에 들어가 "
+        if all(c <= p + 1e-6 for c, p in zip(크기, 판)):
+            return print(f"물건({크기[0]:.0f} x {크기[1]:.0f} x {크기[2]:.0f} mm)이 출력판 {' x '.join(f'{v:g}' for v in 판)} mm에 들어가 "
                          "나눌 필요가 없습니다. 바꾸지 않았습니다.")
     path = 수정._작업폴더(name)
     수정._고쳐짓기(path, source, 새)

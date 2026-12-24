@@ -686,6 +686,10 @@ def cmd_build(name, *_):
     path = project(name)
     with contextlib.suppress(Exception):  # 켜 둔 엔진이 앞 물건의 알림을 들고 있지 않게
         __import__("도우미").알림.clear()
+    글 = (path / "model.py").read_text(encoding="utf-8")
+    if "명령_그물.캐드로" in 글 or "받은 모양은 삼각형이" in 글:  # 받은 STL·GLB는 삼각형 그대로 고친다
+        import 명령_그물
+        return 명령_그물.짓기(path)
     try:
         module = runpy.run_path(str(path / "model.py"))
         shape = module["build"]()

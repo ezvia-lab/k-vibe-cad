@@ -985,13 +985,57 @@ def 속비우기(모양, 두께=2, 물빠짐=3):
     return 결과
 
 
-덧붙이기일 = {"글자": 글자붙이기, "둥글게": 모서리둥글게, "속비우기": 속비우기}
+_면방향 = {"위": (2, 1), "아래": (2, -1), "앞": (1, -1), "뒤": (1, 1), "왼쪽": (0, -1), "오른쪽": (0, 1)}
+
+
+def 새구멍(모양, 면, 지름, 깊이=0, 자리=(0, 0)):
+    """면 가운데에서 자리(그 면을 마주 보고 오른쪽, 위)만큼 떨어진 곳에 구멍을 뚫는다. 깊이 0 = 관통."""
+    축, 쪽 = _면방향[면]
+    b = 모양.bounding_box()
+    낮은, 높은 = [b.min.X, b.min.Y, b.min.Z], [b.max.X, b.max.Y, b.max.Z]
+    점 = [(a + c) / 2 for a, c in zip(낮은, 높은)]
+    x, y = 자리
+    가로축, 부호 = {"위": (0, 1), "아래": (0, 1), "앞": (0, 1), "뒤": (0, -1), "왼쪽": (1, -1), "오른쪽": (1, 1)}[면]
+    세로축, 세로부호 = {"위": (1, 1), "아래": (1, -1)}.get(면, (2, 1))
+    점[가로축] += 부호 * x
+    점[세로축] += 세로부호 * y
+    방향 = [0.0, 0.0, 0.0]
+    방향[축] = -쪽  # 물건 안쪽으로
+    길이 = 높은[축] - 낮은[축]
+    점[축] = (높은 if 쪽 > 0 else 낮은)[축] + 쪽
+    심 = Plane(origin=tuple(점), z_dir=tuple(방향)) * Pos(0, 0, (길이 + 2) / 2) * Cylinder(지름 / 2, 길이 + 2)
+    만남 = 모양 & 심
+    if not 만남 or not getattr(만남, "volume", sum(getattr(m, "volume", 0) for m in 만남) if isinstance(만남, list) else 0) > 1e-6:
+        raise ValueError(f"{면}쪽 그 자리에는 뚫을 살이 없습니다. 자리를 바꿔 주세요.")
+    if 깊이:
+        m = 만남.bounding_box() if hasattr(만남, "bounding_box") else Compound(children=list(만남)).bounding_box()
+        겉 = (m.max if 쪽 > 0 else m.min).to_tuple()[축] if hasattr(m.max, "to_tuple") else tuple(m.max if 쪽 > 0 else m.min)[축]
+        끝 = abs((높은 if 쪽 > 0 else 낮은)[축] - 겉) + 깊이 + 1
+        심 = Plane(origin=tuple(점), z_dir=tuple(방향)) * Pos(0, 0, 끝 / 2) * Cylinder(지름 / 2, 끝)
+    return 모양 - 심
+
+
+def 깎기(모양, 면, 두께):
+    """한쪽 면에서 두께만큼 평평하게 잘라 낸다."""
+    축, 쪽 = _면방향[면]
+    b = 모양.bounding_box()
+    낮은, 높은 = [b.min.X, b.min.Y, b.min.Z], [b.max.X, b.max.Y, b.max.Z]
+    if 두께 >= 높은[축] - 낮은[축]:
+        raise ValueError(f"그쪽 길이가 {높은[축] - 낮은[축]:.1f}mm라 {두께:g}mm를 깎으면 남는 것이 없습니다.")
+    크기, 점 = [c - a + 2 for a, c in zip(낮은, 높은)], [(a + c) / 2 for a, c in zip(낮은, 높은)]
+    크기[축] = 두께 + 1
+    점[축] = 높은[축] - 두께 + 크기[축] / 2 if 쪽 > 0 else 낮은[축] + 두께 - 크기[축] / 2
+    return 모양 - Pos(*점) * Box(*크기)
+
+
+덧붙이기일 = {"글자": 글자붙이기, "둥글게": 모서리둥글게, "속비우기": 속비우기, "새구멍": 새구멍, "깎기": 깎기}
 
 
 def 덧붙이기(모양, 일들):
     """[{"일": "글자", "문구": …}, …]을 차례로 한다. 하나라도 안 되면 ValueError(명령이 원래대로 되돌린다)."""
     for 일 in 일들:
         일 = dict(일)
+        일.pop("배율", None)
         모양 = 덧붙이기일[일.pop("일")](모양, **일)
     return 모양
 
