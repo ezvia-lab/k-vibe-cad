@@ -452,6 +452,36 @@ def 겹친그림(옛, 새, 제목, 크기글):
             f'<text x="{글:.2f}" y="{높 + 글 * 7:.2f}" font-size="{글 * .85:.2f}" fill="#17212b">{escape(크기글)}</text></svg>')
 
 
+def 그물비교(path, a, b):
+    """받은 삼각형 모양 두 버전을 같은 배율로 나란히 찍는다(윗줄 고치기 전, 아랫줄 고친 뒤)."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+    import 명령_그물 as 그물
+    import 명령_받기 as 받기
+    from 명령_출력 import 삼각형읽기
+    g, 칸 = 받기._그림(), 360
+    모양 = [np.asarray(삼각형읽기(path / "versions" / v / "model.stl"), float).reshape(-1, 3, 3) for v in (a, b)]
+    판 = Image.new("RGB", (칸 * 3, (칸 + 30) * 2), "white")
+    펜 = ImageDraw.Draw(판)
+    try:
+        글꼴 = ImageFont.truetype("malgun.ttf", 17)
+    except OSError:
+        글꼴 = ImageFont.load_default()
+    with tempfile.TemporaryDirectory() as tmp:
+        for 줄, (V, v, 색) in enumerate(zip(모양, (a, b), ("회색", "민트"))):
+            for 열, 보기 in enumerate(("앞", "뒤", "비스듬히")):
+                한장 = Path(tmp) / f"{줄}{열}.png"
+                g.찍기(V, 한장, g.VIEWS[보기], g.COLORS.get(색, g.COLORS["민트"]), 칸, 칸)
+                with Image.open(한장) as 그림:
+                    판.paste(그림.convert("RGB"), (열 * 칸, 줄 * (칸 + 30) + 30))
+            크기 = " x ".join(f"{x:.1f}" for x in np.ptp(V.reshape(-1, 3), axis=0))
+            펜.text((8, 줄 * (칸 + 30) + 5), f"{'고치기 전' if not 줄 else '고친 뒤'} {v}   {크기} mm", fill="black", font=글꼴)
+    file = path / "versions" / b / f"비교_{a}.png"
+    판.save(file)
+    양 = [abs(그물.부피(V)) / 1000 for V in 모양]
+    print(f"{a} → {b}: 부피 {양[0]:.1f} → {양[1]:.1f} cm³. 전후 사진: {file}")
+
+
 def cmd_compare(name, a="", b="", *_):
     """compare 이름 [v1 v2] — 두 버전을 겹쳐 그린다."""
     from build123d import import_step
@@ -462,6 +492,8 @@ def cmd_compare(name, a="", b="", *_):
     a, b = (a, b) if a and b else (a, 이름들[-1]) if a else 이름들[-2:]
     if a not in 이름들 or b not in 이름들:
         sys.exit(f"버전을 찾을 수 없습니다. 있는 버전: {', '.join(이름들)}")
+    if not all((path / "versions" / v / "model.step").exists() for v in (a, b)):  # 받은 삼각형 모양
+        return 그물비교(path, a, b)
     옛, 새 = (import_step(str(path / "versions" / v / "model.step")) for v in (a, b))
     크기 = [" x ".join(f"{v:.1f}" for v in (s.X, s.Y, s.Z)) for s in (옛.bounding_box().size, 새.bounding_box().size)]
     크기글 = f"전체 크기 {크기[0]} → {크기[1]} mm" if 크기[0] != 크기[1] else f"전체 크기 {크기[0]} mm (그대로)"

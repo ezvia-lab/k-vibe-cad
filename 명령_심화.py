@@ -157,6 +157,10 @@ def cmd_text(name="", 문구="", *말들):
         return print('쓰는 법: text 이름 "문구" [면=앞|뒤|위|아래|왼쪽|오른쪽] [크기=8] [깊이=0.6] [돋움] [자리=0,5] / text 이름 빼기')
     if 문구 == "빼기" and not 말들:
         return _덧붙여짓기(name, 뺄="글자")
+    모르는 = [말 for 말 in 말들 if "=" not in 말 and 말 not in _면말 and 말 not in ("돋움", "볼록", "양각", "음각", "오목")]
+    if 문구 in _면말 and len(모르는) == 1:  # text 이름 앞 "문구"처럼 순서를 바꿔 적어도 알아듣는다
+        말들 = tuple(문구 if 말 == 모르는[0] else 말 for 말 in 말들)
+        문구 = 모르는[0]
     일 = {"일": "글자", "문구": 문구, "면": "앞"}
     for 말 in 말들:
         k, _, v = 말.partition("=")
