@@ -1431,6 +1431,59 @@ def cmd_power(토크Nm="", rpm="", *_):
     print("효율·정격 토크 범위는 모터 사양서 확인. " + REF)
 
 
+# ------------------------------------------------------------------ 기하·레이아웃 기초
+def cmd_servo(토크kgcm="", 팔길이cm="", *_):
+    """servo 10 5 — 서보 토크(kg·cm)와 팔 길이(cm)로 끝에서 낼 수 있는 힘."""
+    T, r = _num(토크kgcm), _num(팔길이cm)
+    if not T or not r or T <= 0 or r <= 0:
+        return print("쓰는 법: servo 토크kg·cm 팔길이cm   예: servo 10 5")
+    F = T / r
+    print(f"{T:g}kg·cm ÷ {r:g}cm = 팔 끝에서 약 {F:.2f}kgf ({F * 9.80665:.1f}N), 토크는 {T * 0.0980665:.2f}N·m")
+    print("정격 토크 근처로 계속 쓰면 과열·기어 파손이 잘 납니다. 실제 사용은 정격의 절반 안팎으로 잡는 경우가 많습니다. " + REF)
+
+
+def cmd_angle(높이="", 거리="", *_):
+    """angle 3 4 — 높이와 수평 거리로 경사 각도·빗변."""
+    h, d = _num(높이), _num(거리)
+    if h is None or not d or d <= 0 or h < 0:
+        return print("쓰는 법: angle 높이 수평거리   예: angle 3 4 (같은 단위)")
+    print(f"높이 {h:g}, 수평 {d:g}: 각도 {math.degrees(math.atan2(h, d)):.2f}°, 빗변 {math.hypot(h, d):.3f}, 구배 {h / d * 100:.1f}%")
+    print("각도로 거꾸로 구하려면 tri 나 slope 를 쓰세요. " + REF)
+
+
+def cmd_diag(가로="", 세로="", *_):
+    """diag 3000 4000 — 직사각형 대각선 길이(직각 확인용)."""
+    a, b = _num(가로), _num(세로)
+    if not a or not b or a <= 0 or b <= 0:
+        return print("쓰는 법: diag 가로 세로   예: diag 3000 4000")
+    print(f"{a:g}×{b:g}: 대각선 {math.hypot(a, b):.2f}. 현장에서 두 대각선 길이가 같으면 직각입니다.")
+    print("바닥·틀 직각 확인은 두 대각선 차이가 허용 오차 이내인지 보면 됩니다. " + REF)
+
+
+def cmd_circle(지름="", *_):
+    """circle 100 — 원의 둘레·넓이·구의 부피."""
+    d = _num(지름)
+    if not d or d <= 0:
+        return print("쓰는 법: circle 지름   예: circle 100 (mm)")
+    print(f"지름 {d:g}: 둘레 {math.pi * d:.2f}, 넓이 {math.pi / 4 * d * d:.2f}, 같은 지름 구의 부피 {math.pi / 6 * d ** 3:.1f}")
+    print("단위는 넣은 길이 단위를 따릅니다(넓이는 제곱, 부피는 세제곱). " + REF)
+
+
+def cmd_divide(길이="", 개수="", 끝포함="", *_):
+    """divide 1000 7 — 길이를 N등분한 간격(끝 포함이면 점 개수 기준)."""
+    L, n = _num(길이), _num(개수)
+    if not L or not n or L <= 0 or n < 1:
+        return print("쓰는 법: divide 길이 개수 [점]   예: divide 1000 7   (점을 붙이면 양 끝 포함해 n개 점 사이 간격)")
+    n = int(n)
+    if 끝포함 == "점":
+        if n < 2:
+            return print("점은 2개 이상이어야 합니다.")
+        print(f"{L:g}에 점 {n}개(양 끝 포함): 간격 {L / (n - 1):.3f}")
+    else:
+        print(f"{L:g}을 {n}등분: 간격 {L / n:.3f}")
+    print("구멍·못 위치를 잡을 때는 가장자리 여유를 따로 두세요. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1515,6 +1568,11 @@ def 자체시험():
         cmd_lever("100","300","100")
         cmd_pressure("50","6")
         cmd_power("2","3000")
+        cmd_servo("10","5")
+        cmd_angle("3","4")
+        cmd_diag("3000","4000")
+        cmd_circle("100")
+        cmd_divide("1000","7")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1587,4 +1645,9 @@ def 자체시험():
     assert '출력 300.0N' in text, 'lever이 다릅니다'
     assert '힘 약 1178N' in text, 'pressure이 다릅니다'
     assert '축 출력 약 628W' in text, 'power이 다릅니다'
+    assert '약 2.00kgf (19.6N)' in text, 'servo이 다릅니다'
+    assert '각도 36.87°' in text, 'angle이 다릅니다'
+    assert '대각선 5000.00' in text, 'diag이 다릅니다'
+    assert '둘레 314.16, 넓이 7853.98' in text, 'circle이 다릅니다'
+    assert '7등분: 간격 142.857' in text, 'divide이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
