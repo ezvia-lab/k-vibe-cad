@@ -1121,6 +1121,69 @@ def cmd_irrigation(면적="", 깊이mm="5", *_):
     print("여름 잔디는 하루 4~6mm 안팎으로 보기도 하나, 토양·수종·날씨에 따라 크게 다릅니다. " + REF)
 
 
+# ------------------------------------------------------------------ 건축·시공 물량
+def cmd_concrete(면적="", 두께mm="", *_):
+    """concrete 20 150 — 면적(㎡)·두께(mm)로 콘크리트 물량과 레미콘 차 수."""
+    A, t = _num(면적), _num(두께mm)
+    if not A or not t or A <= 0 or t <= 0:
+        return print("쓰는 법: concrete 면적㎡ 두께mm   예: concrete 20 150")
+    v = A * t / 1000
+    print(f"{A:g}㎡ × {t:g}mm = {v:.2f} m³, 로스 5% 더하면 {v * 1.05:.2f} m³ → 레미콘(6m³/대) 약 {math.ceil(v * 1.05 / 6)}대")
+    print("소량은 대수보다 최소 주문량·할증을 업체에 확인하세요. 거푸집 높이·기초 굴착 깊이는 별도입니다. " + REF)
+
+
+_REBAR = {"D10": 0.560, "D13": 0.995, "D16": 1.56, "D19": 2.25, "D22": 3.04, "D25": 3.98}
+
+
+def cmd_rebar(가로m="", 세로m="", 간격mm="", 규격="D10", *_):
+    """rebar 5 4 200 D10 — 슬래브 철근 격자(가로·세로) 개수·총 길이·중량."""
+    a, b, g = _num(가로m), _num(세로m), _num(간격mm)
+    k = 규격.upper()
+    if not a or not b or not g or a <= 0 or b <= 0 or g <= 0 or k not in _REBAR:
+        return print("쓰는 법: rebar 가로m 세로m 간격mm [규격]   예: rebar 5 4 200 D10   (" + " ".join(_REBAR) + ")")
+    n_y = math.ceil(b * 1000 / g) + 1  # 가로 방향 철근 개수
+    n_x = math.ceil(a * 1000 / g) + 1
+    total = n_y * a + n_x * b
+    print(f"{k} @{g:g}mm 격자: 가로 방향 {n_y}개(각 {a:g}m) + 세로 방향 {n_x}개(각 {b:g}m) = 총 {total:.0f}m, 약 {total * _REBAR[k]:.1f}kg")
+    print("겹침 이음·정착·피복·단부 꺾임은 포함하지 않았습니다. 단위중량은 흔한 값이며 KS D 3504 원문 확인 필요. 구조 설계는 구조기술사 몫입니다. " + REF)
+
+
+def cmd_tile(면적="", 가로mm="", 세로mm="", 줄눈mm="3", *_):
+    """tile 10 300 600 3 — 면적(㎡)·타일 크기·줄눈으로 타일 수량(로스 10%)."""
+    A, w, h, j = _num(면적), _num(가로mm), _num(세로mm), _num(줄눈mm)
+    if not A or not w or not h or j is None or A <= 0 or w <= 0 or h <= 0:
+        return print("쓰는 법: tile 면적㎡ 가로mm 세로mm [줄눈mm]   예: tile 10 300 600 3")
+    ea = A / ((w + j) * (h + j) / 1e6)
+    print(f"{A:g}㎡에 {w:g}×{h:g}mm 타일(줄눈 {j:g}mm): 약 {math.ceil(ea)}장, 로스 10% 더하면 {math.ceil(ea * 1.1)}장")
+    print("대각선 시공·큰 타일·모양이 많은 방은 로스를 더 잡으세요. 박스 단위 포장이면 올림해서 주문합니다. " + REF)
+
+
+def cmd_paint(면적="", 도포율="10", 횟수="2", *_):
+    """paint 50 10 2 — 면적(㎡)·도포율(㎡/L)·덧칠 횟수로 페인트 양(리터)."""
+    A, c, n = _num(면적), _num(도포율), _num(횟수)
+    if not A or not c or not n or A <= 0 or c <= 0 or n <= 0:
+        return print("쓰는 법: paint 면적㎡ [도포율 ㎡/L] [칠 횟수]   예: paint 50 10 2")
+    L = A * n / c
+    print(f"{A:g}㎡ × {n:g}회 ÷ {c:g}㎡/L = 약 {L:.1f}리터, 여유 10% 포함 {L * 1.1:.1f}리터")
+    print("도포율은 페인트·바탕에 따라 6~14㎡/L 정도로 다르니 제품 설명서 값을 쓰세요. 창문·문 면적은 빼고 넣으세요. " + REF)
+
+
+_BRICK = {"0.5B": 75, "1.0B": 149}
+
+
+def cmd_brick(면적="", 쌓기="0.5B", *_):
+    """brick 20 0.5B — 벽 면적(㎡)·쌓기 두께로 표준 벽돌 매수(로스 5%)."""
+    A = _num(면적)
+    k = 쌓기.upper().replace("1B", "1.0B").replace("0.5", "0.5") if 쌓기 else "0.5B"
+    if k == "1.0B" or k == "1B":
+        k = "1.0B"
+    if not A or A <= 0 or k not in _BRICK:
+        return print("쓰는 법: brick 면적㎡ [0.5B|1.0B]   예: brick 20 0.5B   (표준 190×90×57, 줄눈 10mm 기준)")
+    n = A * _BRICK[k]
+    print(f"{A:g}㎡ {k} 쌓기: 약 {n:.0f}매, 로스 5% 더하면 {math.ceil(n * 1.05)}매 (㎡당 {_BRICK[k]}매 기준)")
+    print("㎡당 매수는 흔한 표준 품셈 값입니다. 현행 품셈·벽돌 규격 확인, 개구부는 빼세요. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1176,6 +1239,11 @@ def 자체시험():
         cmd_fence("30", "2")
         cmd_sprinkler("100", "4")
         cmd_irrigation("100", "5")
+        cmd_concrete("20", "150")
+        cmd_rebar("5", "4", "200", "D10")
+        cmd_tile("10", "300", "600", "3")
+        cmd_paint("50", "10", "2")
+        cmd_brick("20", "0.5B")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1218,6 +1286,11 @@ def 자체시험():
     assert "말뚝 16개" in text, "fence가 다릅니다"
     assert "정방 배치하면 약 7개" in text, "sprinkler가 다릅니다"
     assert "하루 약 500리터" in text, "irrigation이 다릅니다"
+    assert "= 3.00 m³" in text and "레미콘(6m³/대) 약 1대" in text, "concrete가 다릅니다"
+    assert "총 209m, 약 117.0kg" in text, "rebar가 다릅니다"
+    assert "약 55장, 로스 10% 더하면 61장" in text, "tile이 다릅니다"
+    assert "약 10.0리터" in text, "paint가 다릅니다"
+    assert "약 1500매, 로스 5% 더하면 1575매" in text, "brick이 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
