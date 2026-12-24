@@ -2548,6 +2548,250 @@ def cmd_moment(힘N="", 거리mm="", *_):
     print("힘 방향이 팔과 수직일 때의 값입니다. 볼트 조임 토크는 torque 참고. " + REF)
 
 
+# ------------------------------------------------------------------ 도면 수량·견적(공사비 어림)
+_견적양식 = {
+    "_안내": "빈칸(0)은 직접 채웁니다. 노임·품(인)·요율은 해당 연도 공표본(표준품셈·시중노임단가·원가계산 요율)을 보고 넣으세요. 이 파일의 숫자는 시험용 예시가 아닙니다. 찾기: '블록:이름'은 개수, '레이어:이름'은 길이(m)이며 *를 쓸 수 있습니다. 수량을 직접 적으면 도면 대신 그 값을 씁니다.",
+    "노임": {"통신설비공": 0, "통신케이블공": 0, "특별인부": 0},
+    "요율": {"간접노무비": 0, "경비": 0, "일반관리비": 0, "이윤": 0, "부가세": 0.1},
+    "항목": [
+        {"찾기": "블록:AP", "이름": "무선 AP 설치", "단위": "개", "자재단가": 0, "품": {"통신설비공": 0}, "할증": 1.0},
+        {"찾기": "레이어:케이블", "이름": "UTP 케이블 포설", "단위": "m", "자재단가": 0, "품": {"통신케이블공": 0}, "할증": 1.1},
+        {"이름": "현장 잡자재(수량 직접)", "단위": "식", "수량": 1, "자재단가": 0, "품": {}, "할증": 1.0},
+    ],
+}
+_길이종류 = ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "SPLINE")
+_도면단위 = {1: ("인치", 0.0254), 2: ("피트", 0.3048), 4: ("mm", 0.001), 5: ("cm", 0.01), 6: ("m", 1.0), 3: ("마일", 1609.344), 7: ("km", 1000.0)}
+
+
+def _도면읽기(path, 단위=""):
+    """DXF에서 블록 개수·레이어별 길이(m)를 센다. (개수dict, 길이dict, 단위말, 겹친선수)"""
+    try:
+        import ezdxf
+        from ezdxf import path as ezpath
+    except ImportError:
+        raise ValueError("ezdxf가 없어 도면을 못 읽습니다")
+    p = Path(path)
+    if not p.exists():
+        raise ValueError(f"파일이 없습니다: {path}")
+    if p.suffix.lower() != ".dxf":
+        raise ValueError("DXF만 읽습니다(DWG·PDF·사진은 캐드에서 DXF로 저장해 주세요)")
+    try:
+        doc = ezdxf.readfile(str(p))
+    except Exception:
+        try:
+            from ezdxf import recover
+            doc, _ = recover.readfile(str(p))
+        except Exception as e:
+            raise ValueError(f"DXF를 읽지 못했습니다: {e}")
+    쓴 = {"mm": 0.001, "cm": 0.01, "m": 1.0, "인치": 0.0254, "피트": 0.3048}
+    if 단위:
+        if 단위 not in 쓴:
+            raise ValueError("단위는 mm·cm·m·인치·피트 중에서 말해 주세요")
+        배, 말 = 쓴[단위], f"{단위}(말씀하신 값)"
+    else:
+        코드 = doc.header.get("$INSUNITS", 0)
+        if 코드 in _도면단위:
+            이름, 배 = _도면단위[코드]
+            말 = f"{이름}(도면에 적힌 값)"
+        else:
+            배, 말 = 0.001, "mm(도면에 단위가 없어 가정)"
+    개수, 길이, 본 = {}, {}, set()
+    겹침 = 0
+
+    def 센다(layout, 곱, 깊이):
+        for e in layout:
+            if e.dxftype() != "INSERT":
+                continue
+            이름 = e.dxf.name
+            if 이름.startswith("*"):
+                continue
+            n = 곱 * max(1, getattr(e.dxf, "row_count", 1)) * max(1, getattr(e.dxf, "column_count", 1))
+            개수[이름] = 개수.get(이름, 0) + n
+            if 깊이 < 5 and 이름 in doc.blocks:
+                센다(doc.blocks[이름], n, 깊이 + 1)
+
+    센다(doc.modelspace(), 1, 0)
+    for e in doc.modelspace():
+        if e.dxftype() not in _길이종류:
+            continue
+        try:
+            점 = list(ezpath.make_path(e).flattening(0.01))
+        except Exception:
+            continue
+        if len(점) < 2:
+            continue
+        열쇠 = (e.dxftype(), e.dxf.layer, tuple(round(v, 3) for q in (점[0], 점[-1], 점[len(점) // 2]) for v in (q.x, q.y)))
+        if 열쇠 in 본:
+            겹침 += 1
+            continue
+        본.add(열쇠)
+        L = sum(math.dist((a.x, a.y, a.z), (b.x, b.y, b.z)) for a, b in zip(점, 점[1:])) * 배
+        길이[e.dxf.layer] = 길이.get(e.dxf.layer, 0) + L
+    return 개수, 길이, 말, 겹침
+
+
+def cmd_takeoff(file="", 단위="", *_):
+    """takeoff 도면.dxf [mm|cm|m|인치|피트] — 도면에서 블록 개수·레이어별 길이를 센다."""
+    if not file:
+        return print("쓰는 법: takeoff 도면.dxf [단위]   (DXF만. DWG는 캐드에서 DXF로 저장)")
+    try:
+        개수, 길이, 말, 겹침 = _도면읽기(file, 단위)
+    except ValueError as e:
+        return print(e)
+    print(f"도면 단위: {말}")
+    print("블록(기호) 개수:" if 개수 else "블록(기호)이 없습니다")
+    for k_, v in sorted(개수.items(), key=lambda x: -x[1]):
+        print(f"  {k_}: {v}개")
+    print("레이어별 선 길이:" if 길이 else "선이 없습니다")
+    for k_, v in sorted(길이.items(), key=lambda x: -x[1]):
+        print(f"  {k_}: {v:,.2f}m")
+    if 겹침:
+        print(f"같은 자리에 겹쳐 그린 선 {겹침}개는 한 번만 셌습니다")
+    print("도면에 그려진 만큼만 셉니다(여유 길이·수직 구간·그리지 않은 부분은 빠짐). 레이어·블록 이름이 제각각이면 어떤 것이 무엇인지 알려 주세요. " + REF)
+
+
+def _견적계산(개수, 길이, 표):
+    """수량 × 단가표 → 줄별 금액과 합계."""
+    import fnmatch
+    노임 = 표.get("노임", {})
+    요율 = {**{"간접노무비": 0, "경비": 0, "일반관리비": 0, "이윤": 0, "부가세": 0.1}, **표.get("요율", {})}
+    줄, 쓴블록, 쓴레이어, 빈칸 = [], set(), set(), []
+    for it in 표.get("항목", []):
+        찾기 = str(it.get("찾기", ""))
+        수량 = None
+        if "수량" in it:
+            수량 = float(it["수량"])
+        elif 찾기.lower().startswith("블록:"):
+            패턴 = 찾기[3:].lower()
+            hit = [n for n in 개수 if fnmatch.fnmatchcase(n.lower(), 패턴)]
+            쓴블록.update(hit)
+            수량 = float(sum(개수[n] for n in hit))
+        elif 찾기.lower().startswith("레이어:"):
+            패턴 = 찾기[4:].lower()
+            hit = [n for n in 길이 if fnmatch.fnmatchcase(n.lower(), 패턴)]
+            쓴레이어.update(hit)
+            수량 = sum(길이[n] for n in hit)
+        else:
+            raise ValueError(f"항목 '{it.get('이름', '?')}'에 찾기(블록:이름 또는 레이어:이름)나 수량이 필요합니다")
+        할증 = float(it.get("할증", 1.0))
+        단가 = float(it.get("자재단가", 0))
+        품 = it.get("품", {})
+        노무단가 = 0.0
+        for 직종, 인 in 품.items():
+            if 직종 not in 노임:
+                raise ValueError(f"'{직종}' 노임이 노임 칸에 없습니다")
+            노무단가 += float(인) * float(노임[직종])
+        if 단가 == 0 and 노무단가 == 0:
+            빈칸.append(it.get("이름", 찾기))
+        줄.append({"이름": it.get("이름", 찾기), "단위": it.get("단위", ""), "수량": 수량, "할증": 할증,
+                   "재료": round(수량 * 할증 * 단가), "노무": round(수량 * 노무단가), "단가": 단가, "노무단가": 노무단가})
+    재료 = sum(r["재료"] for r in 줄)
+    직노 = sum(r["노무"] for r in 줄)
+    간노 = round(직노 * float(요율["간접노무비"]))
+    경비 = round((재료 + 직노) * float(요율["경비"]))
+    순공사 = 재료 + 직노 + 간노 + 경비
+    일관 = round(순공사 * float(요율["일반관리비"]))
+    이윤 = round((직노 + 간노 + 경비 + 일관) * float(요율["이윤"]))
+    공급 = 순공사 + 일관 + 이윤
+    부가 = round(공급 * float(요율["부가세"]))
+    합 = {"재료비": 재료, "직접노무비": 직노, "간접노무비": 간노, "경비": 경비, "순공사원가": 순공사,
+          "일반관리비": 일관, "이윤": 이윤, "공급가액": 공급, "부가세": 부가, "합계": 공급 + 부가}
+    빠진블록 = {n: v for n, v in 개수.items() if n not in 쓴블록}
+    빠진레이어 = {n: v for n, v in 길이.items() if n not in 쓴레이어}
+    return 줄, 합, 빠진블록, 빠진레이어, 빈칸
+
+
+def cmd_estimate(file="", 표파일="", *옵션):
+    """estimate 도면.dxf 단가표.json [단위] [이름 저장이름] — 도면 수량 × 내 단가표로 공사비 어림. estimate 양식 → 빈 단가표 만들기."""
+    if file == "양식":
+        k = _k()
+        out = Path(표파일) if 표파일 else k.ROOT / "projects" / "견적단가표_양식.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(_견적양식, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"빈 단가표를 만들었습니다: {out}")
+        print("노임·품(인)·자재단가·요율은 비어 있습니다. 해당 연도 공표본(표준품셈·시중노임단가)과 거래처 단가를 보고 채워 주세요. 값을 지어내지 않습니다.")
+        return
+    if not file or not 표파일:
+        return print("쓰는 법: estimate 도면.dxf 단가표.json [단위] [이름 저장이름]   처음이면 먼저 estimate 양식 (빈 단가표 만들기)")
+    단위, 이름 = "", ""
+    옵션 = list(옵션)
+    if "이름" in 옵션:
+        i = 옵션.index("이름")
+        이름 = 옵션[i + 1] if i + 1 < len(옵션) else ""
+        옵션 = 옵션[:i] + 옵션[i + 2:]
+    if 옵션:
+        단위 = 옵션[0]
+    try:
+        개수, 길이, 말, 겹침 = _도면읽기(file, 단위)
+        표 = json.loads(Path(표파일).read_text(encoding="utf-8-sig"))
+        줄, 합, 빠진블록, 빠진레이어, 빈칸 = _견적계산(개수, 길이, 표)
+    except (ValueError, OSError, json.JSONDecodeError) as e:
+        return print(f"견적을 못 냈습니다: {e}")
+    print(f"도면 단위: {말}")
+    print("공사비 어림 (원)")
+    for r in 줄:
+        q = f"{r['수량']:,.2f}" if r["단위"] == "m" else f"{r['수량']:,.0f}"
+        print(f"  {r['이름']}  {q}{r['단위']}  재료 {r['재료']:,}  노무 {r['노무']:,}")
+    for k_, v in 합.items():
+        print(f"  {k_}: {v:,}")
+    if 빠진블록 or 빠진레이어:
+        print("단가표에 없음(견적에서 빠짐): " + ", ".join([f"블록 {n} {v}개" for n, v in 빠진블록.items()] + [f"레이어 {n} {v:,.1f}m" for n, v in 빠진레이어.items()]))
+    if 빈칸:
+        print("단가·품이 0이라 금액이 안 잡힌 항목: " + ", ".join(빈칸))
+    if 겹침:
+        print(f"겹쳐 그린 선 {겹침}개는 한 번만 셌습니다")
+    if 이름:
+        import csv
+        out = _k().ROOT / "projects" / 이름
+        out.mkdir(parents=True, exist_ok=True)
+        f = out / "견적내역서.csv"
+        with open(f, "w", encoding="utf-8-sig", newline="") as fp:
+            w = csv.writer(fp)
+            w.writerow(["항목", "단위", "수량", "할증", "재료비", "노무비"])
+            for r in 줄:
+                w.writerow([r["이름"], r["단위"], round(r["수량"], 2), r["할증"], r["재료"], r["노무"]])
+            for k_, v in 합.items():
+                w.writerow([k_, "", "", "", "", v])
+        print(f"내역서: {f}")
+    print("도면에 그려진 수량만 센 어림입니다(여유·수직 구간·그리지 않은 것 제외). 품·노임·요율은 내 단가표 값이고 공식 공표본과 맞는지는 확인해야 합니다. 제출·입찰용 금액은 전문가 확인. " + REF)
+
+
+def _견적시험():
+    """시험용 도면(AP 5개·케이블 17m)과 가짜 단가표. 시험용 숫자일 뿐 실제 단가가 아니다."""
+    import ezdxf
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    doc = ezdxf.new("R2010")
+    doc.units = 4
+    b = doc.blocks.new("AP")
+    b.add_circle((0, 0), 100)
+    r = doc.blocks.new("RACK")
+    r.add_blockref("AP", (0, 0))
+    r.add_blockref("AP", (500, 0))
+    msp = doc.modelspace()
+    for x in range(3):
+        msp.add_blockref("AP", (x * 1000, 0))
+    msp.add_blockref("RACK", (0, 5000))
+    msp.add_blockref("ODF", (0, 0)) if "ODF" in doc.blocks else None
+    od = doc.blocks.new("ODF")
+    od.add_circle((0, 0), 50)
+    msp.add_blockref("ODF", (9000, 0))
+    msp.add_blockref("ODF", (9500, 0))
+    doc.layers.add("케이블")
+    msp.add_line((0, 0), (10000, 0), dxfattribs={"layer": "케이블"})
+    msp.add_line((0, 0), (10000, 0), dxfattribs={"layer": "케이블"})
+    msp.add_lwpolyline([(0, 100), (3000, 100), (3000, 4100)], dxfattribs={"layer": "케이블"})
+    dxf = d / "시험.dxf"
+    doc.saveas(str(dxf))
+    표 = {"노임": {"통신설비공": 100000},
+          "요율": {"간접노무비": 0, "경비": 0, "일반관리비": 0.1, "이윤": 0.1, "부가세": 0.1},
+          "항목": [{"찾기": "블록:ap", "이름": "AP", "단위": "개", "자재단가": 50000, "품": {"통신설비공": 0.5}, "할증": 1.0},
+                   {"찾기": "레이어:케이*", "이름": "케이블", "단위": "m", "자재단가": 1000, "품": {"통신설비공": 0.02}, "할증": 1.1}]}
+    js = d / "단가.json"
+    js.write_text(json.dumps(표, ensure_ascii=False), encoding="utf-8")
+    return str(dxf), str(js)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2730,6 +2974,8 @@ def 자체시험():
         cmd_helix("100","300","3")
         cmd_note("12")
         cmd_moment("200","500")
+        cmd_takeoff(_견적시험()[0])
+        cmd_estimate(*_견적시험())
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2901,4 +3147,10 @@ def 자체시험():
     assert '길이 989.1mm' in text, 'helix이 다릅니다'
     assert '880.0Hz' in text, 'note이 다릅니다'
     assert '= 100.0N·m' in text, 'moment이 다릅니다'
+    assert 'AP: 5개' in text, 'takeoff 블록(중첩 포함)이 다릅니다'
+    assert '케이블: 17.00m' in text, 'takeoff 길이이 다릅니다'
+    assert '겹쳐 그린 선 1개는' in text, '겹침 제외이 다릅니다'
+    assert '공급가액: 641,897' in text, 'estimate 공급가액이 다릅니다'
+    assert '합계: 706,087' in text, 'estimate 합계이 다릅니다'
+    assert '블록 ODF 2개' in text, 'estimate 빠진 항목이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
