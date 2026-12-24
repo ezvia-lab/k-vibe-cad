@@ -12,7 +12,8 @@ import warnings
 from pathlib import Path
 
 from build123d import (Align, Box, Cone, Cylinder, Edge, GeomType, Location, Polygon, Pos, Rot, Shell, Solid, Text,
-                       Compound, Face, Wire, Vector, Plane, export_stl, extrude, import_svg, RegularPolygon, fillet, chamfer)
+                       Compound, Face, Wire, Vector, Plane, export_stl, extrude, import_svg, RegularPolygon, fillet, chamfer,
+                       offset, mirror)
 
 ROOT = Path(__file__).resolve().parent
 알림 = []  # build_hook이 화면과 info["알림"]에 옮기고 비운다
@@ -85,7 +86,7 @@ def 너트자리(규격):
 
 # ---------------------------------------------------------------- 면 위에 공구 놓기
 def _놓기(공구, 모양, 면, x, y):
-    """공구는 원점에서 -Z 쪽이 물건 속이 되게 만든다. 면(위·아래·앞·뒤)의 가운데+(x,y)에 옮긴다."""
+    """공구는 원점에서 -Z 쪽이 물건 속이 되게 만든다. 면(위·아래·앞·뒤·왼쪽·오른쪽)의 가운데+(x,y)에 옮긴다."""
     b = 모양.bounding_box()
     cx, cy, cz = (b.min.X + b.max.X) / 2, (b.min.Y + b.max.Y) / 2, (b.min.Z + b.max.Z) / 2
     if 면 == "위":
@@ -95,13 +96,18 @@ def _놓기(공구, 모양, 면, x, y):
     if 면 == "앞":
         return Pos(cx + x, b.min.Y, cz + y) * (Rot(90, 0, 0) * 공구)
     if 면 == "뒤":
-        return Pos(cx + x, b.max.Y, cz + y) * (Rot(-90, 0, 0) * 공구)
-    raise ValueError(f"면은 위·아래·앞·뒤 중 하나여야 합니다('{면}').")
+        # 뒤에서 봤을 때 글자가 바로 서게(위가 +Z) 놓는다
+        return Plane(origin=(cx + x, b.max.Y, cz + y), x_dir=(-1, 0, 0), z_dir=(0, 1, 0)).location * 공구
+    if 면 == "왼쪽":
+        return Plane(origin=(b.min.X, cy + x, cz + y), x_dir=(0, -1, 0), z_dir=(-1, 0, 0)).location * 공구
+    if 면 == "오른쪽":
+        return Plane(origin=(b.max.X, cy + x, cz + y), x_dir=(0, 1, 0), z_dir=(1, 0, 0)).location * 공구
+    raise ValueError(f"면은 위·아래·앞·뒤·왼쪽·오른쪽 중 하나여야 합니다('{면}').")
 
 
 def _축길이(모양, 면):
     s = 모양.bounding_box().size
-    return s.Z if 면 in ("위", "아래") else s.Y
+    return s.Z if 면 in ("위", "아래") else s.X if 면 in ("왼쪽", "오른쪽") else s.Y
 
 
 def _잘못됨(결과):
@@ -854,6 +860,168 @@ def 구멍고치기(모양, 고칠것):
     return 모양
 
 
+# ---------------------------------------------------------------- 말로 덧붙인 일(text·round·hollow 명령이 model.py에 적는다)
+def 글자붙이기(모양, 문구, 면="앞", 크기=None, 깊이=0.6, 돋움=False, 자리=None):
+    """평평한 자리를 스스로 찾아 글자를 넣는다. 크기·자리를 안 주면 들어가는 가장 큰 크기로. 안 되면 ValueError."""
+    글꼴 = {"font_path": 기본글꼴} if Path(기본글꼴).exists() else {"font": "Malgun Gothic"}
+    b = 모양.bounding_box()
+    폭, 높 = {"위": (b.size.X, b.size.Y), "아래": (b.size.X, b.size.Y), "앞": (b.size.X, b.size.Z), "뒤": (b.size.X, b.size.Z),
+            "왼쪽": (b.size.Y, b.size.Z), "오른쪽": (b.size.Y, b.size.Z)}.get(면) or _놓기(None, 모양, 면, 0, 0)
+    기준 = Text(문구, font_size=10, **글꼴).bounding_box().size  # 크기 10일 때 글자 네모
+    if 기준.X <= 0:
+        raise ValueError(f"'{문구}'은(는) 글꼴에 없는 글자라 넣지 못합니다.")
+    속 = 0.4 if 돋움 else 깊이 + 0.8  # 새길 때는 글자 뒤에 벽 0.8mm가 남아야 한다
+
+    def 들어감(크, x, y):
+        w, h = 기준.X * 크 / 10 + 1, 기준.Y * 크 / 10 + 1
+        if abs(x) + w / 2 > 폭 / 2 or abs(y) + h / 2 > 높 / 2:
+            return False
+        칸 = _놓기(Pos(0, 0, -속 / 2) * Box(w, h, 속), 모양, 면, x, y)
+        겹 = 모양 & 칸
+        return 겹 is not None and sum(g.volume for g in 겹.solids()) >= 0.99 * 칸.volume
+
+    최대 = min(높 * 0.5 / (기준.Y / 10), 폭 * 0.8 / (기준.X / 10), 40)
+    크기들 = [크기] if 크기 else [k for k in (40, 32, 26, 21, 17, 14, 12, 10, 8.5, 7, 6, 5) if k <= 최대]
+    자리들 = [자리] if 자리 else [(폭 * i / 8, 높 * j / 8) for i, j in
+                             sorted(((i, j) for i in range(-3, 4) for j in range(-3, 4)), key=lambda v: v[0] ** 2 + v[1] ** 2)]
+    찾음 = next(((k, xy) for k in 크기들 for xy in 자리들 if 들어감(k, *xy)), None)
+    if not 찾음:
+        raise ValueError(f"{면.removesuffix("쪽")}쪽 면에 '{문구}'을(를) 넣을 평평하고 두꺼운 자리가 없습니다(필요한 두께 {속:g}mm"
+                         + (f", 글자 크기 {크기:g}mm" if 크기 else ", 글자 크기 5mm 이상") + "). 다른 면이나 짧은 글로 해 보세요.")
+    크, 자 = 찾음
+    if not 크기 or not 자리:
+        _알려(f"글자 '{문구}': {면.removesuffix("쪽")}쪽 면에 크기 {크:g}mm, 자리 ({자[0]:.1f}, {자[1]:.1f})로 넣었습니다.")
+    결과 = 글자(모양, 문구, 크, 깊이, 면, 자, 돋움)
+    if abs(결과.volume - 모양.volume) < 1e-6:
+        raise ValueError(f"'{문구}' 글자가 들어가지 않았습니다.")
+    return 결과
+
+
+def _바깥모서리(모양, 어디):
+    """둥글릴 바깥 모서리. 위·아래는 그 높이 평면의 바깥 윤곽, 세로는 밖으로 튀어나온 세로 직선."""
+    b = 모양.bounding_box()
+    고른 = []
+    for 이름, z in (("위", b.max.Z), ("아래", b.min.Z)):
+        if 어디 in (이름, "모두"):
+            for f in 모양.faces():
+                fb = f.bounding_box()
+                if f.geom_type == GeomType.PLANE and abs(fb.min.Z - z) < 1e-3 and abs(fb.max.Z - z) < 1e-3:
+                    고른 += list(f.outer_wire().edges())
+    if 어디 in ("세로", "모두"):
+        for e in 모양.edges():
+            t = e.tangent_at(0.5) if e.geom_type == GeomType.LINE else None
+            if t is None or abs(abs(t.Z) - 1) > 1e-6:
+                continue
+            m = e.position_at(0.5)
+            안 = sum(모양.is_inside(Vector(m.X + 0.05 * math.cos(a), m.Y + 0.05 * math.sin(a), m.Z))
+                    for a in (math.pi * (2 * i + 1) / 16 for i in range(16)))
+            if 0 < 안 < 7:  # 8이면 이미 매끈하게 이어진 곳, 넘으면 안으로 파인 모서리
+                고른.append(e)
+    return 고른
+
+
+def 모서리둥글게(모양, 어디="세로", 반지름=2):
+    """바깥 모서리를 둥글린다. 그 반지름이 안 되면 가능한 가장 큰 값으로 줄이고 알린다. 아예 안 되면 ValueError."""
+    모서리 = _바깥모서리(모양, 어디)
+    if not 모서리:
+        raise ValueError(f"둥글릴 {어디} 모서리를 찾지 못했습니다(이미 둥글거나 평평한 면이 없습니다).")
+
+    def 해보기(r):
+        try:
+            결과 = 모양.fillet(r, 모서리)
+            return None if _잘못됨(결과) else 결과
+        except Exception:
+            return None
+
+    결과 = 해보기(반지름)
+    if 결과 is not None:
+        return 결과
+    낮, 높, 좋은 = 0.0, 반지름, None
+    for _ in range(7):
+        가운데 = (낮 + 높) / 2
+        한 = 해보기(가운데)
+        if 한 is None:
+            높 = 가운데
+        else:
+            낮, 좋은 = 가운데, 한
+    if 좋은 is None or 낮 < 0.2:
+        raise ValueError(f"{어디} 모서리는 둥글릴 수 없습니다(벽이 너무 얇거나 모양이 복잡합니다).")
+    _알려(f"{어디} 모서리 반지름 {반지름:g}mm는 벽 두께에 걸려 안 돼서 가능한 가장 큰 {math.floor(낮 * 100) / 100:g}mm로 했습니다.")
+    return 좋은
+
+
+def 속비우기(모양, 두께=2, 물빠짐=3):
+    """겉모양은 두고 속을 비운다. 물빠짐은 바닥 구멍 지름(0이면 없음). 안 되면 ValueError."""
+    try:
+        속 = [s for s in offset(모양, amount=-두께).solids() if s.volume > 1]
+    except Exception:
+        속 = []
+    if not 속:
+        raise ValueError(f"벽 {두께:g}mm를 남기면 비울 속이 없습니다. 더 얇게(1.2mm 이상) 하거나 그대로 두세요.")
+    결과 = 모양
+    바닥 = 모양.bounding_box().min.Z
+    속.sort(key=lambda s: -s.volume)
+    구멍수 = 0
+    for n, s in enumerate(속):
+        결과 = 결과 - s
+        if not 물빠짐:
+            continue
+        b = s.bounding_box()
+        가운데 = ((b.min.X + b.max.X) / 2, (b.min.Y + b.max.Y) / 2)
+        z = b.min.Z + 0.2
+        후보 = sorted(((가운데[0] + b.size.X * i / 10, 가운데[1] + b.size.Y * j / 10) for i in range(-4, 5) for j in range(-4, 5)),
+                    key=lambda v: -math.dist(v, 가운데))
+        됨 = [v for v in 후보 if s.is_inside(Vector(*v, z))]
+        둘 = ([됨[0], max(됨, key=lambda v: math.dist(v, 됨[0]))] if n == 0 else 됨[-1:]) if 됨 else []
+        if len(둘) == 2 and math.dist(*둘) < 2 * 물빠짐:
+            둘 = 됨[-1:]
+        for x, y in 둘:
+            결과 = 결과 - Pos(x, y, (바닥 - 1 + z) / 2) * Cylinder(물빠짐 / 2, z - 바닥 + 1)
+            구멍수 += 1
+    if _잘못됨(결과) or 결과.volume >= 모양.volume:
+        raise ValueError(f"벽 {두께:g}mm로 속을 비우면 모양이 깨집니다. 두께를 바꿔 보세요.")
+    _알려(f"속을 비워 재료 부피가 {모양.volume / 1000:.1f}→{결과.volume / 1000:.1f}㎤로 줄었습니다(벽 {두께:g}mm"
+         + (f", 바닥 물빠짐 구멍 {구멍수}개" if 구멍수 else ", 물빠짐 구멍 없음: 레진 출력이면 액체가 갇힙니다") + ").")
+    return 결과
+
+
+덧붙이기일 = {"글자": 글자붙이기, "둥글게": 모서리둥글게, "속비우기": 속비우기}
+
+
+def 덧붙이기(모양, 일들):
+    """[{"일": "글자", "문구": …}, …]을 차례로 한다. 하나라도 안 되면 ValueError(명령이 원래대로 되돌린다)."""
+    for 일 in 일들:
+        일 = dict(일)
+        모양 = 덧붙이기일[일.pop("일")](모양, **일)
+    return 모양
+
+
+def 뒤집은짝(파일, 값들, 방향="좌우"):
+    """다른 model.py의 모양을 거울처럼 뒤집어 짝을 만든다(값들 = 새 PARAMS). {"build", "parts", "설정"}을 돌려준다."""
+    import ast
+    파일 = Path(파일)
+    나무 = ast.parse(파일.read_text(encoding="utf-8"))
+    for 줄 in 나무.body:
+        if isinstance(줄, ast.Assign) and getattr(줄.targets[0], "id", "") == "PARAMS":
+            줄.value = ast.copy_location(ast.parse(repr(dict(값들)), mode="eval").body, 줄.value)
+            ast.fix_missing_locations(줄)
+    원본 = {"__file__": str(파일), "__name__": "뒤집은짝"}
+    exec(compile(나무, str(파일), "exec"), 원본)
+    평면, 축 = (Plane.YZ, 0) if 방향 == "좌우" else (Plane.XZ, 1)
+
+    def 점뒤집기(점):
+        return tuple(-v if n == 축 else v for n, v in enumerate(점))
+
+    설정 = {k: 원본[k] for k in ("TEST", "LOAD", "MOUNT", "ARM", "SPLIT", "중요", "원하는크기", "힘방향", "도면정보", "정밀도",
+                             "조각수") if k in 원본}
+    for 이름, 칸 in (("TEST", "가운데"), ("LOAD", "위치")):
+        if isinstance(설정.get(이름), dict) and 칸 in 설정[이름]:
+            설정[이름] = {**설정[이름], 칸: 점뒤집기(설정[이름][칸])}
+    return {"build": lambda: mirror(원본["build"](), 평면),
+            "parts": lambda: {k: mirror(v, 평면) for k, v in dict(원본["parts"]()).items()},
+            "설정": 설정}
+
+
 # ---------------------------------------------------------------- build 연결
 def _내보내기(모양, 목적):
     """영문 임시 폴더에 쓰고 한글 경로로 옮긴다."""
@@ -880,7 +1048,7 @@ def _출력판(분할, 프린터):
             return tuple(찾음[1]), f"{찾음[0]} "
         _알려(f"{이유} 나누기도 흔한 출력판 {_mm(기본판)}mm로 했습니다.")
     else:
-        _알려(f"PRINTER가 없어 흔한 출력판 {_mm(기본판)}mm로 나눴습니다. model.py에 PRINTER = \"A1 mini\"처럼 적으면 그 크기로 나눕니다.")
+        _알려(f"PRINTER가 없어 흔한 출력판 {_mm(기본판)}mm로 봤습니다. model.py에 PRINTER = \"A1 mini\"처럼 적으면 그 크기로 나눕니다.")
     return 기본판, ""
 
 

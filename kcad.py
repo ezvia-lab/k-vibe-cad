@@ -75,7 +75,7 @@ if str(ROOT) not in sys.path:  # model.py에서 "from 도우미 import *"가 되
     sys.path.insert(0, str(ROOT))
 PROJECTS = ROOT / "projects"
 HOOKS = ("도우미", "명령_출력", "명령_건축", "명령_양식")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
-EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음", "명령_캐드", "명령_수정")  # 명령을 더 가진 파일
+EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음", "명령_캐드", "명령_수정", "명령_심화")  # 명령을 더 가진 파일
 PLA_DENSITY = 1.24  # g/cm3
 WORKER = ROOT / ".worker.json"  # 켜 둔 3D 엔진의 주소(포트·암호)
 IDLE = 600  # 초. 이만큼 일이 없으면 켜 둔 엔진이 스스로 꺼진다
@@ -686,8 +686,14 @@ def cmd_build(name, *_):
     path = project(name)
     with contextlib.suppress(Exception):  # 켜 둔 엔진이 앞 물건의 알림을 들고 있지 않게
         __import__("도우미").알림.clear()
-    module = runpy.run_path(str(path / "model.py"))
-    shape = module["build"]()
+    try:
+        module = runpy.run_path(str(path / "model.py"))
+        shape = module["build"]()
+    except Exception as e:  # 영어 오류 대신 몇째 줄을 어떻게 고칠지 한국어로
+        from 명령_심화 import 쉬운오류
+        sys.exit(쉬운오류(e, path))
+    if not hasattr(shape, "volume"):
+        sys.exit("build()가 모양을 돌려주지 않았습니다. 함수 끝에 return 모양 이 있는지 보세요.")
     valid = shape.is_valid() if callable(shape.is_valid) else shape.is_valid  # 버전마다 다름
     if not valid or shape.volume <= 0:
         sys.exit("모양이 깨졌습니다. model.py를 고치세요.")
