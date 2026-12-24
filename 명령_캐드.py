@@ -2351,6 +2351,66 @@ def cmd_motorsel(토크Nm="", rpm="", 안전율="1.5", *_):
     print("기동 토크·감속기 효율·듀티(연속/단속)는 별도 확인. " + REF)
 
 
+# ------------------------------------------------------------------ 메이커 전자 2
+def cmd_ldo(입력V="", 출력V="", 전류A="", *_):
+    """ldo 12 5 0.5 — 선형 레귤레이터 발열(W)과 효율."""
+    vi, vo, i = _num(입력V), _num(출력V), _num(전류A)
+    if not vi or not vo or not i or min(vi, vo, i) <= 0 or vo >= vi:
+        return print("쓰는 법: ldo 입력V 출력V 전류A   예: ldo 12 5 0.5   (입력이 출력보다 커야 함)")
+    p = (vi - vo) * i
+    print(f"발열 {p:.2f}W, 효율 약 {vo / vi * 100:.0f}% → 열이 {'많아 방열판 또는 스위칭 레귤레이터 권장' if p > 1 else '크지 않음'}")
+    print("작은 TO-220 칩은 방열판 없이 약 1W 안팎까지가 흔한 한계입니다. 데이터시트의 열저항을 확인하세요. " + REF)
+
+
+def cmd_fuse(전류A="", *_):
+    """fuse 5 — 정상 전류로 퓨즈 정격 고르기(1.25배 이상 다음 표준값)."""
+    a = _num(전류A)
+    if not a or a <= 0:
+        return print("쓰는 법: fuse 정상전류A   예: fuse 5")
+    std = [0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30, 40, 50, 60]
+    need = a * 1.25
+    pick = next((x for x in std if x >= need - 1e-9), None)
+    if pick is None:
+        return print(f"{need:.1f}A 이상 필요: 표준 목록(60A)을 넘습니다. 별도 선정이 필요합니다.")
+    print(f"정상 {a:g}A × 1.25 = {need:.2f}A 이상 → 흔한 표준 정격 {pick:g}A")
+    print("배선 허용 전류보다 작아야 합니다(amps·wire 참고). 전압·차단 용량·지연형 여부는 전문가 확인. " + REF)
+
+
+def cmd_cap(용량uF="", 전압V="", *_):
+    """cap 1000 12 — 커패시터에 저장된 에너지."""
+    c, v = _num(용량uF), _num(전압V)
+    if not c or not v or c <= 0 or v <= 0:
+        return print("쓰는 법: cap 용량uF 전압V   예: cap 1000 12")
+    e = 0.5 * c * 1e-6 * v * v
+    print(f"{c:g}uF, {v:g}V: 저장 에너지 {e:.3f}J, 전하 {c * v / 1000:.2f}mC")
+    print("큰 용량·고전압 커패시터는 감전·단락 위험이 있습니다. 내압은 사용 전압의 1.5~2배 이상으로 고르세요. " + REF)
+
+
+def cmd_ledrow(전원V="", LEDV="", *_):
+    """ledrow 12 3.2 — 한 줄에 직렬로 달 수 있는 LED 수와 남는 전압."""
+    v, f = _num(전원V), _num(LEDV)
+    if not v or not f or v <= 0 or f <= 0:
+        return print("쓰는 법: ledrow 전원V LED전압V   예: ledrow 12 3.2")
+    n = int(v // f)
+    if n < 1:
+        return print("전원 전압이 LED 한 개의 순방향 전압보다 낮습니다.")
+    print(f"{n}개 직렬 (LED 합계 {n * f:.1f}V, 남는 전압 {v - n * f:.1f}V → 이 전압을 저항이 감당: resistor 참고)")
+    print("전원 전압이 변하면(배터리 방전·충전 상태) 여유를 두세요. " + REF)
+
+
+def cmd_uart(보레이트="", 바이트="", *_):
+    """uart 115200 1000 — 시리얼 전송 속도와 걸리는 시간(8N1)."""
+    b, n = _num(보레이트), _num(바이트)
+    if not b or b <= 0:
+        return print("쓰는 법: uart 보레이트 [바이트수]   예: uart 115200 1000")
+    bps = b / 10
+    s = f"8N1(1바이트 = 10비트): {bps:.0f}바이트/초"
+    if n and n > 0:
+        s += f", {n:g}바이트는 약 {n / bps:.3f}초"
+    print(s)
+    print("프로토콜 오버헤드·대기시간은 반영하지 않았습니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2518,6 +2578,11 @@ def 자체시험():
         cmd_geartrain("20:60","15:45")
         cmd_crank("25","3000")
         cmd_motorsel("2","1500","1.5")
+        cmd_ldo("12","5","0.5")
+        cmd_fuse("5")
+        cmd_cap("1000","12")
+        cmd_ledrow("12","3.2")
+        cmd_uart("115200","1000")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2674,4 +2739,9 @@ def 자체시험():
     assert '총 감속비 9.00:1' in text, 'geartrain이 다릅니다'
     assert '평균 속도 5.00m/s' in text, 'crank이 다릅니다'
     assert '약 471W' in text, 'motorsel이 다릅니다'
+    assert '발열 3.50W' in text, 'ldo이 다릅니다'
+    assert '표준 정격 7.5A' in text, 'fuse이 다릅니다'
+    assert '저장 에너지 0.072J' in text, 'cap이 다릅니다'
+    assert '3개 직렬' in text, 'ledrow이 다릅니다'
+    assert '11520바이트/초' in text, 'uart이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
