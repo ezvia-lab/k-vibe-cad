@@ -2573,10 +2573,32 @@ def _도면읽기(path, 단위=""):
     p = Path(path)
     if not p.exists():
         raise ValueError(f"파일이 없습니다: {path}")
-    if p.suffix.lower() != ".dxf":
-        raise ValueError("DXF만 읽습니다(DWG·PDF·사진은 캐드에서 DXF로 저장해 주세요)")
+    ext = p.suffix.lower()
+    if ext == ".json":  # 사진·PDF를 AI가 눈으로 세어 적은 수량표(qty 명령)
+        try:
+            q = json.loads(p.read_text(encoding="utf-8-sig"))
+            return ({k_: float(v) for k_, v in q.get("블록", {}).items()},
+                    {k_: float(v) for k_, v in q.get("레이어", {}).items()},
+                    "수량표(눈으로 세어 적은 값, 길이는 m)", 0)
+        except (OSError, ValueError, AttributeError) as e:
+            raise ValueError(f"수량표를 읽지 못했습니다: {e}")
+    if ext in (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".gif"):
+        raise ValueError("그림·사진·PDF는 프로그램이 자동으로 못 셉니다. AI가 그림을 눈으로 보고 세어서 `qty 이름 AP=5 케이블=17m …`로 수량표를 만든 뒤 그 수량표로 견적을 냅니다(길이는 도면의 축척·치수선으로 환산하고, 센 결과를 사용자에게 보여 확인받습니다).")
+    if ext == ".dwg":
+        try:
+            from ezdxf.addons import odafc
+            if not odafc.is_installed():
+                raise ImportError
+            doc = odafc.readfile(str(p))
+        except ImportError:
+            raise ValueError("DWG는 변환 프로그램(ODA File Converter 등)이 있어야 읽습니다. 지금 이 PC에는 없어서, 캐드에서 DXF로 저장해 주시거나 변환 프로그램 설치 승인을 받아야 합니다.")
+        except Exception as e:
+            raise ValueError(f"DWG를 변환하지 못했습니다: {e}")
+        ext = ".dxf"
+    if ext != ".dxf":
+        raise ValueError("DXF·DWG·수량표(json)만 읽습니다")
     try:
-        doc = ezdxf.readfile(str(p))
+        doc = doc if "doc" in locals() else ezdxf.readfile(str(p))
     except Exception:
         try:
             from ezdxf import recover
@@ -2756,6 +2778,35 @@ def cmd_estimate(file="", 표파일="", *옵션):
     print("도면에 그려진 수량만 센 어림입니다(여유·수직 구간·그리지 않은 것 제외). 품·노임·요율은 내 단가표 값이고 공식 공표본과 맞는지는 확인해야 합니다. 제출·입찰용 금액은 전문가 확인. " + REF)
 
 
+def cmd_qty(이름="", *값들):
+    """qty 이름 AP=5 ODF=2 케이블=17m — 사진·PDF를 눈으로 세어 적은 수량표(estimate에 도면 대신 쓴다)."""
+    if not 이름 or not 값들:
+        return print("쓰는 법: qty 이름 AP=5 ODF=2 케이블=17m   (개수는 숫자, 길이는 m를 붙임. 이름 대신 경로.json도 됨)")
+    블록, 레이어 = {}, {}
+    for 값 in 값들:
+        if "=" not in 값:
+            return print(f"'{값}'은(는) 이름=값 모양이 아닙니다")
+        k_, v = 값.split("=", 1)
+        if v.lower().endswith("m"):
+            n = _num(v[:-1])
+            대상 = 레이어
+        else:
+            n = _num(v)
+            대상 = 블록
+        if n is None or n < 0:
+            return print(f"'{값}'의 수량을 읽지 못했습니다")
+        대상[k_] = 대상.get(k_, 0) + n
+    f = Path(이름) if 이름.lower().endswith(".json") else _k().ROOT / "projects" / 이름 / "수량표.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"블록": 블록, "레이어": 레이어, "_안내": "그림을 눈으로 세어 적은 값입니다. 세다가 놓쳤을 수 있으니 확인하세요."}, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"수량표: {f}")
+    for k_, v in 블록.items():
+        print(f"  {k_}: {v:g}개")
+    for k_, v in 레이어.items():
+        print(f"  {k_}: {v:g}m")
+    print("이 수량표를 `estimate 수량표.json 단가표.json`에 도면 대신 넣으면 견적이 나옵니다(단가표 찾기는 블록:이름·레이어:이름 그대로). 눈으로 센 값이라 사람이 한 번 확인해야 합니다. " + REF)
+
+
 def _견적시험():
     """시험용 도면(AP 5개·케이블 17m)과 가짜 단가표. 시험용 숫자일 뿐 실제 단가가 아니다."""
     import ezdxf
@@ -2790,6 +2841,16 @@ def _견적시험():
     js = d / "단가.json"
     js.write_text(json.dumps(표, ensure_ascii=False), encoding="utf-8")
     return str(dxf), str(js)
+
+
+def _수량표시험():
+    import tempfile
+    d = tempfile.mkdtemp()
+    f = str(Path(d) / "수량표.json")
+    cmd_qty(f, "AP=5", "케이블=17m")
+    cmd_estimate(f, _견적시험()[1])
+    (Path(d) / "x.pdf").write_bytes(b"%PDF-1.4")
+    cmd_takeoff(str(Path(d) / "x.pdf"))
 
 
 # ------------------------------------------------------------------ 자체시험
@@ -2976,6 +3037,7 @@ def 자체시험():
         cmd_moment("200","500")
         cmd_takeoff(_견적시험()[0])
         cmd_estimate(*_견적시험())
+        _수량표시험()
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -3153,4 +3215,7 @@ def 자체시험():
     assert '공급가액: 641,897' in text, 'estimate 공급가액이 다릅니다'
     assert '합계: 706,087' in text, 'estimate 합계이 다릅니다'
     assert '블록 ODF 2개' in text, 'estimate 빠진 항목이 다릅니다'
+    assert 'AP: 5개' in text, 'qty 수량표이 다릅니다'
+    assert '수량표(눈으로 세어' in text, '수량표로 견적이 다릅니다'
+    assert '눈으로 보고 세어서' in text, '사진·PDF 안내이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
