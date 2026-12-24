@@ -2494,6 +2494,60 @@ def cmd_friction(질량kg="", 마찰계수="", *_):
     print("정지 마찰이 운동 마찰보다 큽니다. 마찰계수는 재질·표면에 따라 달라 시험값 확인. " + REF)
 
 
+# ------------------------------------------------------------------ 현장 잡계산
+def cmd_pallet(박스가로="", 박스세로="", 박스높이="", 팔레트가로="1100", 팔레트세로="1100", 쌓기높이="1500", *_):
+    """pallet 300 200 150 — 팔레트 한 장에 쌓을 수 있는 박스 수(mm)."""
+    a, b, h, pw, pd, H = (_num(x) for x in (박스가로, 박스세로, 박스높이, 팔레트가로, 팔레트세로, 쌓기높이))
+    if not a or not b or not h or not pw or not pd or not H or min(a, b, h, pw, pd, H) <= 0:
+        return print("쓰는 법: pallet 박스가로 박스세로 박스높이 [팔레트가로 세로 쌓기높이] (mm)   예: pallet 300 200 150")
+    one = int(pw // a) * int(pd // b)
+    two = int(pw // b) * int(pd // a)
+    per = max(one, two)
+    layers = int(H // h)
+    print(f"팔레트 {pw:g}×{pd:g}mm에 층당 {per}개 × {layers}층 = {per * layers}개 (쌓기 높이 {H:g}mm 기준)")
+    print("단순 격자 배치 기준(엇갈려 쌓기 미반영). 팔레트 자체 높이·허용 하중은 별도 확인. " + REF)
+
+
+def cmd_rope(하중kg="", 안전율="5", *_):
+    """rope 100 5 — 로프·슬링 필요 파단 하중(안전율 포함)."""
+    m, k = _num(하중kg), _num(안전율)
+    if not m or not k or m <= 0 or k <= 0:
+        return print("쓰는 법: rope 하중kg [안전율]   예: rope 100 5")
+    N = m * 9.80665 * k
+    print(f"{m:g}kg에 안전율 {k:g}: 파단 하중 약 {N:.0f}N (약 {N / 9.80665:.0f}kgf) 이상 로프·고리·매듭 부위를 고르세요")
+    print("매듭·꺾임·마모로 강도가 크게 떨어집니다. 사람이 매달리거나 들어 올리는 용도는 전문가 확인. " + REF)
+
+
+def cmd_helix(지름mm="", 높이mm="", 회전수="", *_):
+    """helix 100 300 3 — 나선(스프링·나선계단 핸드레일)의 펼친 길이."""
+    d, h, n = _num(지름mm), _num(높이mm), _num(회전수)
+    if not d or not h or not n or min(d, h, n) <= 0:
+        return print("쓰는 법: helix 지름mm 높이mm 회전수   예: helix 100 300 3")
+    L = math.hypot(math.pi * d * n, h)
+    print(f"지름 {d:g}mm, 높이 {h:g}mm, {n:g}바퀴: 길이 {L:.1f}mm (기울기 약 {math.degrees(math.atan2(h / n, math.pi * d)):.1f}°)")
+    print("지름은 길이를 재는 중심선 기준입니다. " + REF)
+
+
+def cmd_note(반음="", *_):
+    """note 12 — 기준음(라 440Hz)에서 반음 수만큼 떨어진 음의 주파수."""
+    n = _num(반음)
+    if n is None:
+        return print("쓰는 법: note 반음수(기준 라4=440Hz에서 위는 +, 아래는 -)   예: note 12")
+    f = 440 * 2 ** (n / 12)
+    print(f"반음 {n:g}개 차이: {f:.1f}Hz (파장 약 {343 / f * 100:.1f}cm, 공기 중 343m/s 기준)")
+    print("평균율 기준입니다. 악기 튜닝 기준(A=440/442)은 쓰는 곳에 맞추세요. " + REF)
+
+
+def cmd_moment(힘N="", 거리mm="", *_):
+    """moment 200 500 — 힘×거리 = 모멘트(N·m)."""
+    F, d = _num(힘N), _num(거리mm)
+    if not F or not d or F <= 0 or d <= 0:
+        return print("쓰는 법: moment 힘N 거리mm   예: moment 200 500")
+    M = F * d / 1000
+    print(f"{F:g}N × {d:g}mm = {M:.1f}N·m (약 {M / 9.80665:.2f}kgf·m)")
+    print("힘 방향이 팔과 수직일 때의 값입니다. 볼트 조임 토크는 torque 참고. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2671,6 +2725,11 @@ def 자체시험():
         cmd_perim("0,0","4,0","4,3","0,3")
         cmd_tilt("30","0.5")
         cmd_friction("20","0.4")
+        cmd_pallet("300","200","150")
+        cmd_rope("100","5")
+        cmd_helix("100","300","3")
+        cmd_note("12")
+        cmd_moment("200","500")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2837,4 +2896,9 @@ def 자체시험():
     assert '둘레 14.00' in text, 'perim이 다릅니다'
     assert '→ 미끄러집니다' in text, 'tilt이 다릅니다'
     assert '마찰력 약 78.5N' in text, 'friction이 다릅니다'
+    assert '층당 15개 × 10층 = 150개' in text, 'pallet이 다릅니다'
+    assert '파단 하중 약 4903N (약 500kgf)' in text, 'rope이 다릅니다'
+    assert '길이 989.1mm' in text, 'helix이 다릅니다'
+    assert '880.0Hz' in text, 'note이 다릅니다'
+    assert '= 100.0N·m' in text, 'moment이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
