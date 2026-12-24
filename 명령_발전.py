@@ -280,7 +280,7 @@ def cmd_selftest():
             rows.append((f"물건 {ex.name} build·check ({time.time() - t:.0f}초)", "통과" if ok else "실패 " + why))
         kcad.PROJECTS = old
         mods = {}
-        for m in ("도우미", "명령_출력", "명령_건축", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준"):
+        for m in ("도우미", "명령_출력", "명령_건축", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음"):
             try:
                 mods[m] = importlib.import_module(m)
             except ImportError:
@@ -295,7 +295,8 @@ def cmd_selftest():
                  ("명령_받기", "자체시험", ()),
                  ("명령_내보내기", "자체시험", ()),
                  ("명령_물량", "자체시험", ()),
-                 ("명령_기준", "자체시험", ())]
+                 ("명령_기준", "자체시험", ()),
+                 ("명령_사진묶음", "자체시험", ())]
         for m, fn, args in calls:
             mod = mods[m]
             label = f"{m}.{fn}"

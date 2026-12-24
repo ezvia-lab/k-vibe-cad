@@ -26,6 +26,8 @@
   python kcad.py render 이름 [앞|비스듬히|밑 …] [색]   # 3D를 그림자까지 있는 사진(PNG)으로. 이름 자리에 파일.stl도 됨
   python kcad.py take 이름 파일 [높이 N] [단위 cm] [세우기|그대로] [받침] [반지름|높이격자]   # 다른 AI가 만든 OBJ·GLB·PLY·3MF·STL·숫자표(CSV)·zip을 받기
   python kcad.py export 이름 [3mf]          # 최신(확정본) 모양을 3MF로도 저장(단위 mm, 주문 묶음에 포함)
+  python kcad.py sheet 이름 [방향 …] [색]   # 여러 방향 사진을 크기 글과 함께 한 장으로
+  python kcad.py spin 이름 [장수] [색]      # 한 바퀴 도는 움직이는 사진(GIF)
   python kcad.py bom 이름 [수량] [재료]    # 물량표(구멍·무게·재료비 어림)를 화면과 엑셀 파일(csv)로
   python kcad.py bench 목록|번호 이름       # 한국어 주문 기준 시험 세트로 만든 물건이 맞는지 확인
   python kcad.py relief 이름 그림.png [가로 40] [높이 1.2] [자리 x,y] [밑면] [메달]   # 로고·글자 그림을 볼록하게 새기기
@@ -63,7 +65,7 @@ if str(ROOT) not in sys.path:  # model.py에서 "from 도우미 import *"가 되
     sys.path.insert(0, str(ROOT))
 PROJECTS = ROOT / "projects"
 HOOKS = ("도우미", "명령_출력", "명령_건축")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
-EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준")  # 명령을 더 가진 파일
+EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음")  # 명령을 더 가진 파일
 PLA_DENSITY = 1.24  # g/cm3
 WORKER = ROOT / ".worker.json"  # 켜 둔 3D 엔진의 주소(포트·암호)
 IDLE = 600  # 초. 이만큼 일이 없으면 켜 둔 엔진이 스스로 꺼진다
