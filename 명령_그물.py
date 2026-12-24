@@ -109,7 +109,7 @@ def _면묶음(P, 면들):
     """평평한 면들을 모서리를 나눠 갖는 묶음으로."""
     from nanocct.BRep import BRep_Builder
     from nanocct.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeVertex, BRepBuilderAPI_MakeWire
-    from nanocct.gp import gp_Pnt
+    from nanocct.gp import gp_Dir, gp_Pln, gp_Pnt
     from nanocct.TopoDS import Edge, TopoDS_Compound
     꼭, 변, 답 = {}, {}, []
 
@@ -127,7 +127,9 @@ def _면묶음(P, 면들):
             if k not in 변:
                 변[k] = BRepBuilderAPI_MakeEdge(점(k[0]), 점(k[1])).Edge()
             줄.Add(변[k] if i < j else Edge(변[k].Reversed()))
-        면 = BRepBuilderAPI_MakeFace(줄.Wire(), True).Face()
+        q = np.asarray(P)[f] - np.asarray(P)[f[0]]  # 아주 가는 삼각형도 되게 평면을 직접 준다
+        n = np.cross(q[1:-1], q[2:]).sum(0)
+        면 = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(*map(float, P[f[0]])), gp_Dir(*map(float, n / np.linalg.norm(n)))), 줄.Wire()).Face()
         짓.Add(묶, 면)
         답.append(면)
     return 묶, 답
@@ -228,7 +230,7 @@ def _닿는(V, 상자들):
 
 def 합치기(V, 도구, 빼기=True):
     """도구 모양만큼 깎거나(빼기) 붙인다. 깨끗하게 안 되면 도구를 0.01mm 안쪽으로 비켜 다시, 그래도 안 되면 ValueError."""
-    P0, 면들 = 도구
+    P0, 면들 = 도구[0], [[int(i) for i in f] for f in 도구[1]]
     벌어짐 = len(열린변(묶기(V)[1]))
     rng = np.random.default_rng(7)
     까닭 = ""
@@ -323,7 +325,7 @@ def 격자쏘기(V, u, v, d, us, vs):
     det = ax * by - ay * bx
     with np.errstate(divide="ignore", invalid="ignore"):
         a, b = (x * by - y * bx) / det, (ax * y - ay * x) / det
-    안 = (det != 0) & (a >= 0) & (b >= 0) & (a + b <= 1)
+        안 = (det != 0) & (a >= 0) & (b >= 0) & (a + b <= 1)
     t, a, b = t[안], a[안], b[안]
     높이 = H[t, 0] + a * (H[t, 1] - H[t, 0]) + b * (H[t, 2] - H[t, 0])
     return i[안] * len(vs) + j[안], 높이, t, np.sign(det[안])
@@ -341,7 +343,8 @@ def _높이판(V, 면, 칸=300):
     np.maximum.at(위, 칸들[부호 > 0], h[부호 > 0])
     np.maximum.at(밑, 칸들[부호 < 0], h[부호 < 0])
     모양 = (len(us), len(vs))
-    두께 = np.where(np.isfinite(위) & np.isfinite(밑), 위 - 밑, 0)
+    with np.errstate(invalid="ignore"):
+        두께 = np.where(np.isfinite(위) & np.isfinite(밑), 위 - 밑, 0)
     return us, vs, 위.reshape(모양), 두께.reshape(모양), s, (낮 + 높) / 2
 
 
@@ -362,17 +365,51 @@ def _글자틀(문구):
     return P, T
 
 
+def _잘게(P, T, 길이):
+    """긴 변을 반씩 나눠 모든 변을 길이 아래로(이음매는 그대로 붙어 있다)."""
+    P, T = np.asarray(P, float), np.asarray(T, int)
+    for _ in range(12):
+        E = np.sort(np.stack([T, np.roll(T, -1, 1)], 2), axis=2)  # 변 k: k → k+1
+        긴 = np.linalg.norm(P[E[..., 0]] - P[E[..., 1]], axis=2) > 길이
+        if not 긴.any():
+            break
+        변, 번 = np.unique(E[긴], axis=0, return_inverse=True)
+        M = np.full(T.shape, -1)
+        M[긴] = len(P) + 번.ravel()
+        P = np.concatenate([P, P[변].mean(1)])
+        새 = []
+        for (a, b, c), (d, e, f) in zip(T.tolist(), M.tolist()):
+            둘레 = [x for x in (a, d, b, e, c, f) if x >= 0]
+            if len(둘레) == 6:
+                새 += [(a, d, f), (d, b, e), (f, e, c), (d, e, f)]
+            elif len(둘레) == 3:
+                새.append((a, b, c))
+            else:
+                k = 둘레.index(next(m for m in (d, e, f) if m >= 0))
+                둘레 = 둘레[k:] + 둘레[:k]  # 새 점에서 부채꼴로
+                새 += [(둘레[0], 둘레[i], 둘레[i + 1]) for i in range(1, len(둘레) - 1)]
+        T = np.array(새)
+        n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+        if (np.linalg.norm(n, axis=1) < 1e-9).any():  # 부채꼴이 납작해지는 드문 경우
+            raise ValueError("글자를 곡면에 맞추지 못했습니다")
+    return P, T
+
+
 def 글자(V, 문구, 면="앞", 크기=None, 깊이=0.6, 돋움=False, 자리=(0, 0), 알림=None):
-    from scipy.ndimage import maximum_filter, minimum_filter
+    from scipy.ndimage import map_coordinates, maximum_filter, minimum_filter
     알림 = [] if 알림 is None else 알림
     P, T = _글자틀(문구)
     폭 = P[:, :2].max(0) - P[:, :2].min(0)
     us, vs, 위, 두께, s, 가운데 = _높이판(V, 면)
     원한 = 가운데 + np.array(자리, float)
     멀기 = np.hypot(us[:, None] - 원한[0], vs[None] - 원한[1])
-    고름 = None
-    for 굴곡 in (max(0.4, 깊이 if not 돋움 else 0.4), 2.0):
-        for 큰 in ([float(크기)] if 크기 else 글자크기들):
+    필요살 = 0.8 if 돋움 else 깊이 + 0.8
+    with np.errstate(invalid="ignore"):
+        꺾임 = maximum_filter(위, 3, mode="constant", cval=np.inf) - minimum_filter(위, 3, mode="constant", cval=-np.inf)
+    꺾임 = np.where(np.isfinite(꺾임), 꺾임, np.inf)
+
+    def 찾기(굽은, 크기들):
+        for 큰 in 크기들:
             창 = tuple(int(np.ceil(w * 큰 / 10 / s)) + 2 for w in 폭)
             if 창[0] >= len(us) or 창[1] >= len(vs):
                 continue
@@ -381,25 +418,39 @@ def 글자(V, 문구, 면="앞", 크기=None, 깊이=0.6, 돋움=False, 자리=(
             살 = minimum_filter(두께, 창, mode="constant", cval=0)
             with np.errstate(invalid="ignore"):
                 차 = 꼭 - 낮
-                됨 = np.isfinite(차) & (차 <= 굴곡) & (살 >= (0.8 if 돋움 else 깊이 + 차 + 0.8))
+                됨 = np.isfinite(차) & (살 >= 필요살)
+                됨 &= maximum_filter(꺾임, 창) <= 3 * s if 굽은 else (차 <= 0.4) & (살 >= 필요살 + 차)
             if 됨.any():
                 i, j = np.unravel_index(np.argmin(np.where(됨, 멀기, np.inf)), 됨.shape)
-                고름 = 큰, i, j, 꼭[i, j], 낮[i, j], 살[i, j], 차[i, j]
-                break
-        if 고름:
-            break
+                return 큰, i, j, 꼭[i, j], 낮[i, j], 살[i, j]
+
+    고름, 크기들 = None, [float(크기)] if 크기 else list(글자크기들)
+    평, 굽 = 찾기(False, 크기들), 찾기(True, 크기들)
+    if 평 and 굽 and (굽[0] > 평[0] * 1.5 or 멀기[굽[1], 굽[2]] < 멀기[평[1], 평[2]] - 5):
+        평 = None  # 곡면이라도 훨씬 크게, 또는 원하는 자리에 훨씬 가깝게 들어간다
+    고름 = 평 or 굽
     if not 고름:
-        raise ValueError(f"{면}쪽에 '{문구}'{' ' + format(float(크기), 'g') + 'mm로' if 크기 else ''} 새길 만한 평평한 자리가 없습니다. 다른 면이나 짧은 글자로 해 보세요.")
-    큰, i, j, 꼭, 낮, 살, 차 = 고름
-    if 차 > 0.4:
-        알림.append(f"글자 자리가 곡면이라 깊이가 고르지 않을 수 있습니다(높이 차 {차:.1f}mm).")
+        raise ValueError(f"{면}쪽에 '{문구}'{' ' + format(float(크기), 'g') + 'mm로' if 크기 else ''} 새길 만한 자리가 없습니다. 다른 면이나 짧은 글자로 해 보세요.")
+    큰, i, j, 꼭, 낮, 살 = 고름
     if 멀기[i, j] > 3:
-        알림.append(f"평평한 자리를 찾아 글자를 가운데에서 {멀기[i, j]:.0f}mm 옮겼습니다.")
+        알림.append(f"글자가 들어갈 자리를 찾아 가운데에서 {멀기[i, j]:.0f}mm 옮겼습니다.")
     if not 크기:
         알림.append(f"글자 크기는 {큰:g}mm로 맞췄습니다.")
-    아래, 끝 = (낮 - min(0.5, 살 / 2), 꼭 + 깊이) if 돋움 else (낮 - 깊이, 꼭 + 1)
     u, v, d = _틀(면)
-    Q = (us[i] + P[:, :1] * 큰 / 10) * u + (vs[j] + P[:, 1:2] * 큰 / 10) * v + (아래 + P[:, 2:3] * (끝 - 아래)) * d
+    P = P * [큰 / 10, 큰 / 10, 1]
+    속 = min(0.5, 살 / 2)
+    if 평:
+        아래, 끝 = (낮 - 속, 꼭 + 깊이) if 돋움 else (낮 - 깊이, 꼭 + 1)
+        h = 아래 + P[:, 2] * (끝 - 아래)
+    else:
+        알림.append("곡면을 따라 글자를 넣었습니다. 사진으로 모양을 확인하세요.")
+        P, T = _잘게(P, T, max(1.2, 큰 / 8))
+        판 = np.where(np.isfinite(위), 위, 낮)
+        겉 = map_coordinates(판, [(us[i] + P[:, 0] - us[0]) / s, (vs[j] + P[:, 1] - vs[0]) / s], order=1, mode="nearest")
+        h = 겉 + np.where(P[:, 2] > 0.5, 깊이 if 돋움 else 1, -속 if 돋움 else -깊이)
+        중간 = (P[:, 2] > 1e-6) & (P[:, 2] < 1 - 1e-6)
+        h[중간] = (겉 + (-속 if 돋움 else -깊이) + P[:, 2] * (깊이 + (속 if 돋움 else 1)))[중간]
+    Q = (us[i] + P[:, :1]) * u + (vs[j] + P[:, 1:2]) * v + h[:, None] * d
     return 합치기(V, (Q, T), not 돋움)
 
 
