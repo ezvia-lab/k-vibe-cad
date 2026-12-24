@@ -1635,6 +1635,65 @@ def cmd_flooring(면적="", 박스면적="2.4", *_):
     print("대각선·복잡한 방은 로스를 10% 안팎으로 늘리세요. " + REF)
 
 
+# ------------------------------------------------------------------ 전자 회로 기초
+def _nums(args):
+    out = []
+    for a in args:
+        v = _num(a)
+        if v is None or v <= 0:
+            return None
+        out.append(v)
+    return out
+
+
+def cmd_rpar(*저항):
+    """rpar 100 220 — 저항 병렬 합성."""
+    r = _nums(저항)
+    if not r or len(r) < 2:
+        return print("쓰는 법: rpar 저항1 저항2 [저항3 …]   예: rpar 100 220")
+    print(f"병렬 합성 약 {1 / sum(1 / x for x in r):.2f}Ω (더 작은 저항 {min(r):g}Ω보다 항상 작음)")
+    print("저항 허용오차(흔히 ±1~5%)와 정격 전력은 따로 확인하세요. " + REF)
+
+
+def cmd_rser(*저항):
+    """rser 100 220 — 저항 직렬 합성."""
+    r = _nums(저항)
+    if not r or len(r) < 2:
+        return print("쓰는 법: rser 저항1 저항2 [저항3 …]   예: rser 100 220")
+    print(f"직렬 합성 {sum(r):.2f}Ω")
+    print("직렬이면 같은 전류가 흐르니 각 저항의 전력(I²R)이 정격 이내인지 보세요. " + REF)
+
+
+def cmd_vdiv(입력V="", R1="", R2="", *_):
+    """vdiv 12 10000 4700 — 전압 분배 출력(무부하)."""
+    v, r1, r2 = _num(입력V), _num(R1), _num(R2)
+    if not v or not r1 or not r2 or min(v, r1, r2) <= 0:
+        return print("쓰는 법: vdiv 입력V R1(위) R2(아래)   예: vdiv 12 10000 4700")
+    print(f"출력 약 {v * r2 / (r1 + r2):.3f}V (무부하), 흐르는 전류 약 {v / (r1 + r2) * 1000:.3f}mA")
+    print("뒤에 부하가 붙으면 출력이 내려갑니다. 부하 저항은 R2보다 10배 이상 크게 잡는 것이 흔합니다. " + REF)
+
+
+def cmd_timer555(R1="", R2="", 용량uF="", *_):
+    """timer555 1000 10000 1 — 555 무안정 발진 주파수·듀티."""
+    r1, r2, c = _num(R1), _num(R2), _num(용량uF)
+    if not r1 or not r2 or not c or min(r1, r2, c) <= 0:
+        return print("쓰는 법: timer555 R1Ω R2Ω 용량uF   예: timer555 1000 10000 1")
+    C = c * 1e-6
+    f = 1.44 / ((r1 + 2 * r2) * C)
+    d = (r1 + r2) / (r1 + 2 * r2) * 100
+    print(f"주파수 약 {f:.1f}Hz (주기 {1000 / f:.2f}ms), 켜짐 비율 약 {d:.0f}%")
+    print("흔한 식(f=1.44/((R1+2R2)C))이며 부품 오차로 ±10% 이상 달라질 수 있습니다. 칩 사양서 확인. " + REF)
+
+
+def cmd_pwm(듀티="", 전압V="", *_):
+    """pwm 50 12 — PWM 듀티(%)와 전원 전압으로 평균 전압."""
+    d, v = _num(듀티), _num(전압V)
+    if d is None or not v or not (0 <= d <= 100) or v <= 0:
+        return print("쓰는 법: pwm 듀티% 전압V   예: pwm 50 12")
+    print(f"듀티 {d:g}%, 전원 {v:g}V: 평균 전압 약 {v * d / 100:.2f}V")
+    print("평균 전압은 DC 모터·LED 밝기 감각에만 대응됩니다. 유도성 부하에는 환류 다이오드가 필요합니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1739,6 +1798,11 @@ def 자체시험():
         cmd_shadow("2","30")
         cmd_wallpaper("20","2.4")
         cmd_flooring("20","2.4")
+        cmd_rpar("100","220")
+        cmd_rser("100","220")
+        cmd_vdiv("12","10000","4700")
+        cmd_timer555("1000","10000","1")
+        cmd_pwm("50","12")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1831,4 +1895,9 @@ def 자체시험():
     assert '그림자 길이 약 3.46m' in text, 'shadow이 다릅니다'
     assert '약 8롤, 로스 10% 더하면 8롤' in text, 'wallpaper이 다릅니다'
     assert '→ 9박스' in text, 'flooring이 다릅니다'
+    assert '병렬 합성 약 68.75Ω' in text, 'rpar이 다릅니다'
+    assert '직렬 합성 320.00Ω' in text, 'rser이 다릅니다'
+    assert '출력 약 3.837V' in text, 'vdiv이 다릅니다'
+    assert '주파수 약 68.6Hz' in text, 'timer555이 다릅니다'
+    assert '평균 전압 약 6.00V' in text, 'pwm이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
