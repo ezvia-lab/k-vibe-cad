@@ -73,7 +73,13 @@ def 자체시험():
     assert len(사례()) >= 10 and all("요청" in c for c in 사례()), "시험 세트가 부족합니다"
     # 예시 프로젝트(벽걸이고리)는 6번 사례와 맞아야 한다
     k = __import__("kcad")
-    info = json.loads((k.versions(k.project("벽걸이고리"))[-1] / "info.json").read_text(encoding="utf-8"))
+    지은것 = k.versions(k.project("벽걸이고리"))
+    if 지은것:
+        info = json.loads((지은것[-1] / "info.json").read_text(encoding="utf-8"))
+    else:  # 막 내려받은 폴더에는 만들어 둔 버전이 없다: 파일을 남기지 않고 바로 지어 본다
+        모양 = __import__("runpy").run_path(str(k.project("벽걸이고리") / "model.py"))["build"]()
+        크기 = 모양.bounding_box().size
+        info = {"크기_mm": [크기.X, 크기.Y, 크기.Z], "조각수": len(모양.solids())}
     ok, 줄 = 맞추기(next(c for c in 사례() if c["번호"] == 6), info)
     assert ok, 줄
     print("OK 기준 시험(bench): 통과")

@@ -250,9 +250,49 @@ def _quiet(fn, *args):
         return False, f"{type(e).__name__}: {e}"[:50]
 
 
-def cmd_selftest():
-    """고친 뒤 안 깨졌는지 시험한다. examples는 임시 폴더에 복사해 돌려 진짜 projects를 건드리지 않는다."""
+시험묶음 = ("물건", "받기", "그림", "나머지")  # 묶음마다 임시 폴더가 따로라 한꺼번에 돌려도 섞이지 않는다
+묶음표 = "##묶음결과 "
+
+
+def cmd_selftest(*말):
+    """고친 뒤 안 깨졌는지 시험한다. 네 묶음을 동시에 돌리고 결과를 모은다(selftest 순서대로 = 하나씩)."""
+    if "순서대로" in 말:
+        return _selftest_묶음(시험묶음)
+    if 말:
+        return _selftest_묶음(말, 표=True)
+    import subprocess
+    start = time.time()
+    환경 = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "KCAD_NO_LOG": "1"}
+    일들 = [(이름, subprocess.Popen([sys.executable, str(폴더 / "kcad.py"), "selftest", 이름], cwd=폴더, env=환경,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                  errors="replace")) for 이름 in 시험묶음]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(일들)) as 일꾼:
+        글들 = list(일꾼.map(lambda 일: 일[1].communicate()[0], 일들))
+    rows = []
+    for (이름, _), 글 in zip(일들, 글들):
+        표줄 = [줄 for 줄 in 글.splitlines() if 줄.startswith(묶음표)]
+        if 표줄:
+            rows += [tuple(r) for r in json.loads(표줄[-1][len(묶음표):])]
+        else:  # 묶음이 도중에 죽으면 빠뜨리지 않고 실패로 센다
+            rows.append((f"묶음 {이름}", "실패 " + (글.strip().splitlines() or ["아무 말 없이 멈춤"])[-1][:80]))
+    _결과출력(rows, start)
+
+
+def _결과출력(rows, start):
+    for name, state in rows:
+        print(f"{'O' if state == '통과' else '-' if state == '없음' else 'X'} {name}: {state}")
+    n = sum(s.startswith("실패") for _, s in rows)
+    print(f"걸린 시간 {time.time() - start:.0f}초")
+    print(f"실패 {n}건" if n else "모두 통과")
+
+
+def _selftest_묶음(묶음들, 표=False):
+    """고른 묶음만 돈다. examples는 임시 폴더에 복사해 돌려 진짜 projects를 건드리지 않는다."""
     import importlib
+    모름 = [m for m in 묶음들 if m not in 시험묶음]
+    if 모름:
+        sys.exit(f"모르는 묶음: {' '.join(모름)} (있는 묶음: {' '.join(시험묶음)}, 순서대로)")
     start = time.time()
     os.environ["KCAD_NO_LOG"] = "1"
     rows = []
@@ -268,7 +308,7 @@ def cmd_selftest():
     try:
         kcad.PROJECTS = tmp
         for ex in sorted((폴더 / "examples").glob("*")):
-            if not (ex / "model.py").exists():
+            if "물건" not in 묶음들 or not (ex / "model.py").exists():
                 continue
             dst = tmp / ex.name
             dst.mkdir()
@@ -301,6 +341,8 @@ def cmd_selftest():
                  ("명령_수정", "자체시험", ()),
                  ("명령_캐드", "자체시험", ())]
         for m, fn, args in calls:
+            if {"명령_받기": "받기", "명령_그림": "그림", "명령_사진묶음": "그림"}.get(m, "나머지") not in 묶음들:
+                continue
             mod = mods[m]
             label = f"{m}.{fn}"
             if isinstance(mod, Exception):
@@ -310,55 +352,55 @@ def cmd_selftest():
             else:
                 ok, why = _quiet(getattr(mod, fn), *args)
                 rows.append((label, "통과" if ok else "실패 " + why))
-        ok, why = _quiet(kcad.cmd_spec, "M4")
-        rows.append(("spec M4", "통과" if ok else "실패 " + why))
-        try:
-            찾음, _ = kcad.printer_bed("X1 Carbon")
-            rows.append(("프린터 별칭 X1 Carbon", "통과" if 찾음 and 찾음[1] == (256, 256, 256) else f"실패 {찾음}"[:50]))
-        except Exception as e:
-            rows.append(("프린터 별칭 X1 Carbon", f"실패 {type(e).__name__}: {e}"[:50]))
-        try:
-            import build123d as bd
-            건축 = mods["명령_건축"]
-            상자 = bd.Box(60, 40, 30) - bd.Pos(10, 5, 0) * bd.Cylinder(2, 40) \
-                - bd.Pos(-15, 0, 5) * (bd.Rot(90, 0, 0) * bd.Cylinder(3, 50))
-            면 = sorted(h[0] for h in 건축.holes_of(상자))
-            rows.append(("옆면 구멍 찾기", "통과" if 면 == ["앞면", "윗면"] else f"실패 {면}"[:50]))
-        except Exception as e:
-            rows.append(("옆면 구멍 찾기", f"실패 {type(e).__name__}: {e}"[:50]))
-        try:
-            뒤 = bd.Box(60, 40, 30) - bd.Pos(0, 15, 0) * (bd.Rot(90, 0, 0) * bd.Cylinder(3, 10))
-            면 = [(h[0], getattr(h, "관통", None)) for h in mods["명령_건축"].holes_of(뒤)]
-            rows.append(("뒤에서 뚫은 구멍 = 뒷면", "통과" if 면 == [("뒷면", False)] else f"실패 {면}"[:50]))
-        except Exception as e:
-            rows.append(("뒤에서 뚫은 구멍 = 뒷면", f"실패 {type(e).__name__}: {e}"[:50]))
-        try:
-            import re
-            그림 = kcad.drawing(bd.Box(37, 20, 10), "시험")[0]
-            숫자 = re.findall(r'class="치수"[^>]*>([^<]+)<', 그림)
-            rows.append(("도면 전체 치수 글자", "통과" if 숫자.count("37") >= 2 and "20" in 숫자 and "10" in 숫자 else f"실패 {숫자}"[:50]))
-        except Exception as e:
-            rows.append(("도면 전체 치수 글자", f"실패 {type(e).__name__}: {e}"[:50]))
-        try:
-            긴것 = bd.Box(400, 20, 20)
-            몸, 가로, 세로 = kcad._sheet(kcad.views_of(긴것), (400, 20, 20), "시험", True)
-            장수, _, _, _, 쪽 = kcad.paper_tiles(몸, 가로, 세로, "시험")
-            rows.append(("400mm 실제크기 A4 나누기", "통과" if 1 < 장수 <= 12 and len(쪽) == 장수 and "1/" in 쪽[0] else f"실패 {장수}장"))
-        except Exception as e:
-            rows.append(("400mm 실제크기 A4 나누기", f"실패 {type(e).__name__}: {e}"[:50]))
-        bad = []
-        for f in [*폴더.glob("*.json"), *(폴더 / "규격").glob("*.json")]:
+        if "나머지" in 묶음들:
+            ok, why = _quiet(kcad.cmd_spec, "M4")
+            rows.append(("spec M4", "통과" if ok else "실패 " + why))
             try:
-                json.loads(f.read_text(encoding="utf-8"))
-            except Exception:
-                bad.append(f.name)
-        rows.append(("규격·설정 JSON 읽기", "통과" if not bad else "실패 " + ", ".join(bad)))
+                찾음, _ = kcad.printer_bed("X1 Carbon")
+                rows.append(("프린터 별칭 X1 Carbon", "통과" if 찾음 and 찾음[1] == (256, 256, 256) else f"실패 {찾음}"[:50]))
+            except Exception as e:
+                rows.append(("프린터 별칭 X1 Carbon", f"실패 {type(e).__name__}: {e}"[:50]))
+            try:
+                import build123d as bd
+                건축 = mods["명령_건축"]
+                상자 = bd.Box(60, 40, 30) - bd.Pos(10, 5, 0) * bd.Cylinder(2, 40) \
+                    - bd.Pos(-15, 0, 5) * (bd.Rot(90, 0, 0) * bd.Cylinder(3, 50))
+                면 = sorted(h[0] for h in 건축.holes_of(상자))
+                rows.append(("옆면 구멍 찾기", "통과" if 면 == ["앞면", "윗면"] else f"실패 {면}"[:50]))
+            except Exception as e:
+                rows.append(("옆면 구멍 찾기", f"실패 {type(e).__name__}: {e}"[:50]))
+            try:
+                뒤 = bd.Box(60, 40, 30) - bd.Pos(0, 15, 0) * (bd.Rot(90, 0, 0) * bd.Cylinder(3, 10))
+                면 = [(h[0], getattr(h, "관통", None)) for h in mods["명령_건축"].holes_of(뒤)]
+                rows.append(("뒤에서 뚫은 구멍 = 뒷면", "통과" if 면 == [("뒷면", False)] else f"실패 {면}"[:50]))
+            except Exception as e:
+                rows.append(("뒤에서 뚫은 구멍 = 뒷면", f"실패 {type(e).__name__}: {e}"[:50]))
+            try:
+                import re
+                그림 = kcad.drawing(bd.Box(37, 20, 10), "시험")[0]
+                숫자 = re.findall(r'class="치수"[^>]*>([^<]+)<', 그림)
+                rows.append(("도면 전체 치수 글자", "통과" if 숫자.count("37") >= 2 and "20" in 숫자 and "10" in 숫자 else f"실패 {숫자}"[:50]))
+            except Exception as e:
+                rows.append(("도면 전체 치수 글자", f"실패 {type(e).__name__}: {e}"[:50]))
+            try:
+                긴것 = bd.Box(400, 20, 20)
+                몸, 가로, 세로 = kcad._sheet(kcad.views_of(긴것), (400, 20, 20), "시험", True)
+                장수, _, _, _, 쪽 = kcad.paper_tiles(몸, 가로, 세로, "시험")
+                rows.append(("400mm 실제크기 A4 나누기", "통과" if 1 < 장수 <= 12 and len(쪽) == 장수 and "1/" in 쪽[0] else f"실패 {장수}장"))
+            except Exception as e:
+                rows.append(("400mm 실제크기 A4 나누기", f"실패 {type(e).__name__}: {e}"[:50]))
+            bad = []
+            for f in [*폴더.glob("*.json"), *(폴더 / "규격").glob("*.json")]:
+                try:
+                    json.loads(f.read_text(encoding="utf-8"))
+                except Exception:
+                    bad.append(f.name)
+            rows.append(("규격·설정 JSON 읽기", "통과" if not bad else "실패 " + ", ".join(bad)))
     finally:
         kcad.PROJECTS = old
         shutil.rmtree(tmp, ignore_errors=True)
         os.environ.pop("KCAD_NO_LOG", None)
-    for name, state in rows:
-        print(f"{'O' if state == '통과' else '-' if state == '없음' else 'X'} {name}: {state}")
-    n = sum(s.startswith("실패") for _, s in rows)
-    print(f"걸린 시간 {time.time() - start:.0f}초")
-    print(f"실패 {n}건" if n else "모두 통과")
+    if 표:
+        print(묶음표 + json.dumps(rows, ensure_ascii=False))
+    else:
+        _결과출력(rows, start)

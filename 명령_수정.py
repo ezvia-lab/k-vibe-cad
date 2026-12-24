@@ -354,6 +354,9 @@ def cmd_goal(name="", 치수="", 목표="", *나머지):
         처음값 = 재기(지금)
     except Exception as e:
         sys.exit(f"지금 치수로도 계산되지 않습니다: {e}")
+    if 무엇 == "여유" and 처음값 >= 값:  # 이미 넉넉한데 얇게 깎으라고 권하지 않는다
+        return print(f"지금 {치수} {지금:g}mm로 이미 여유({재료}) {처음값:.2f}배라 목표 {값:g}배를 넘습니다. 그대로 두면 됩니다. "
+                     f"일부러 줄이려면 set {name} {치수}=값\n보 공식으로 어림한 값입니다. {kcad.REFERENCE_ONLY}")
     답 = _찾기(재기, 지금, 값)
     이름 = 무엇 + (f"({재료})" if 무엇 == "여유" else "")
     if 답 is None:
@@ -683,6 +686,8 @@ def cmd_laser(file="", *말들):
     for 말 in 말들:
         if 말.lower() in UNIT_WORDS:
             단위, 배 = UNIT_WORDS[말.lower()]
+        elif 말 != "고치기":
+            sys.exit(f"못 알아들은 말: {말} (쓰는 법: laser 도면.dxf [고치기] [mm|cm|인치])")
     msp = doc.modelspace()
     봄 = 레이저점검(msp, 배)
     print(f"{f.name}: 자를 선 {봄['선']}개, 자르는 길이 약 {봄['길이_mm'] / 1000:.2f} m (단위 {단위 or '적혀 있지 않아 mm로 가정, 확인 필요'})")
