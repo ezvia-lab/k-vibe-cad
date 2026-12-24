@@ -2003,6 +2003,60 @@ def cmd_kmh(값="", 단위="kmh", *_):
     print("이송 속도는 mm/분, 컨베이어는 m/분이라 단위를 맞춰 보세요(m/분 = m/s × 60). " + REF)
 
 
+# ------------------------------------------------------------------ 체결·구조 간이 계산
+_WASH = {"M3": (3.2, 7, 0.5), "M4": (4.3, 9, 0.8), "M5": (5.3, 10, 1.0), "M6": (6.4, 12, 1.6),
+         "M8": (8.4, 16, 1.6), "M10": (10.5, 20, 2.0), "M12": (13.0, 24, 2.5)}
+
+
+def cmd_washer(나사="", *_):
+    """washer M6 — 평와셔 안지름·바깥지름·두께(ISO 7089 계열 흔한 값)."""
+    k = str(나사).upper()
+    if k not in _WASH:
+        return print("쓰는 법: washer M3|M4|M5|M6|M8|M10|M12   예: washer M6")
+    d1, d2, h = _WASH[k]
+    print(f"{k} 평와셔: 안지름 {d1:g}, 바깥지름 {d2:g}, 두께 {h:g} (mm)")
+    print("규격·등급(소형·대형)에 따라 다릅니다. 현행 KS B ISO 7089 등 원문 확인. " + REF)
+
+
+def cmd_shear(힘N="", 지름mm="", 개수="1", *_):
+    """shear 2000 6 2 — 핀·볼트 전단 응력(MPa)."""
+    F, d, n = _num(힘N), _num(지름mm), _num(개수)
+    if not F or not d or not n or min(F, d, n) <= 0:
+        return print("쓰는 법: shear 힘N 지름mm [개수]   예: shear 2000 6 2")
+    A = n * math.pi / 4 * d * d
+    print(f"{F:g}N ÷ (지름 {d:g}mm {n:g}개, 단면적 {A:.1f}mm²) = 전단 응력 약 {F / A:.1f}MPa")
+    print("한 면 전단 기준입니다(이중 전단이면 면 수를 곱해 개수에 넣으세요). 허용 응력은 재료·안전율로 정합니다. " + REF)
+
+
+def cmd_bearp(힘N="", 지름mm="", 두께mm="", *_):
+    """bearp 2000 6 4 — 구멍·핀 접촉 압력(지압 응력, MPa)."""
+    F, d, t = _num(힘N), _num(지름mm), _num(두께mm)
+    if not F or not d or not t or min(F, d, t) <= 0:
+        return print("쓰는 법: bearp 힘N 지름mm 두께mm   예: bearp 2000 6 4")
+    print(f"{F:g}N ÷ ({d:g}×{t:g}mm) = 지압 응력 약 {F / (d * t):.1f}MPa")
+    print("플라스틱 구멍은 지압에 약해 금속 와셔를 쓰거나 두께를 늘리세요. " + REF)
+
+
+def cmd_sf(강도="", 응력="", *_):
+    """sf 50 12 — 재료 강도와 걸리는 응력으로 안전율."""
+    S, s = _num(강도), _num(응력)
+    if not S or not s or S <= 0 or s <= 0:
+        return print("쓰는 법: sf 강도 응력   예: sf 50 12   (같은 단위, MPa)")
+    k = S / s
+    print(f"안전율 {S:g} ÷ {s:g} = {k:.2f}배 → {'여유 부족 (2배 미만)' if k < 2 else '2배 이상'}")
+    print("3D 프린트 부품은 적층 방향 약화·크리프로 이 값을 크게 낮춰 봐야 합니다. 안전과 관련되면 시험이 필요합니다. " + REF)
+
+
+def cmd_weld(다리길이="", 용접길이="", *_):
+    """weld 6 100 — 필릿 용접 목 두께·유효 단면적."""
+    a, L = _num(다리길이), _num(용접길이)
+    if not a or not L or a <= 0 or L <= 0:
+        return print("쓰는 법: weld 다리길이mm 용접길이mm   예: weld 6 100")
+    t = a / math.sqrt(2)
+    print(f"다리 {a:g}mm 필릿: 목 두께 약 {t:.2f}mm, 길이 {L:g}mm 유효 면적 약 {t * L:.1f}mm²")
+    print("끝부분(크레이터) 손실·허용 응력·검사는 용접 시방서와 전문가 확인. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2139,6 +2193,11 @@ def 자체시험():
         cmd_kwh("1500","3.5")
         cmd_aircon("15")
         cmd_kmh("100","kmh")
+        cmd_washer("M6")
+        cmd_shear("2000","6","2")
+        cmd_bearp("2000","6","4")
+        cmd_sf("50","12")
+        cmd_weld("6","100")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2263,4 +2322,9 @@ def 자체시험():
     assert '= 5.250kWh' in text, 'kwh이 다릅니다'
     assert '냉방 능력 약 6750~9750W' in text, 'aircon이 다릅니다'
     assert '27.778m/s' in text, 'kmh이 다릅니다'
+    assert 'M6 평와셔: 안지름 6.4, 바깥지름 12, 두께 1.6' in text, 'washer이 다릅니다'
+    assert '전단 응력 약 35.4MPa' in text, 'shear이 다릅니다'
+    assert '지압 응력 약 83.3MPa' in text, 'bearp이 다릅니다'
+    assert '안전율 50 ÷ 12 = 4.17배' in text, 'sf이 다릅니다'
+    assert '목 두께 약 4.24mm' in text, 'weld이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
