@@ -865,6 +865,80 @@ def cmd_rough(공정="", *_):
     print("실제 값은 공구·조건에 따라 달라지는 흔한 범위일 뿐입니다. " + REF)
 
 
+# ------------------------------------------------------------------ partlist
+def cmd_partlist(*항목):
+    """partlist 이름:수량:재질 … — 부품표(번호·품명·수량·재질) 표와 총 수량."""
+    rows = []
+    for t in 항목:
+        a = t.split(":")
+        if not a[0]:
+            continue
+        q = _num(a[1]) if len(a) > 1 else 1
+        rows.append((a[0], int(q) if q and q > 0 else 1, a[2] if len(a) > 2 else "-"))
+    if not rows:
+        return print("쓰는 법: partlist 이름:수량:재질 …   예: partlist 몸통:1:PLA 뚜껑:1:PLA 볼트M3:4:강철\n  도면의 부품번호(풍선) 번호가 이 표의 번호와 같게 쓰세요.")
+    print("번호 | 품명 | 수량 | 재질")
+    for i, (n, q, m) in enumerate(rows, 1):
+        print(f"{i} | {n} | {q} | {m}")
+    print(f"총 {len(rows)}종, {sum(q for _, q, _ in rows)}개. " + REF)
+
+
+# ------------------------------------------------------------------ cone
+def cmd_cone(큰지름="", 작은지름="", 높이="", *_):
+    """cone 큰지름 작은지름 높이 — 원뿔대(깔때기·컵) 부피·옆면 전개 정보."""
+    D, d, h = _num(큰지름), _num(작은지름), _num(높이)
+    if None in (D, d, h) or D <= 0 or d < 0 or h <= 0 or d > D:
+        return print("쓰는 법: cone 큰지름 작은지름 높이   예: cone 80 50 100   (작은지름 0이면 원뿔)")
+    R, r = D / 2, d / 2
+    vol = math.pi * h / 3 * (R * R + R * r + r * r)
+    sl = math.hypot(R - r, h)
+    print(f"원뿔대 {D:g}/{d:g}×{h:g}mm: 부피 {vol / 1000:.1f} cm³ ({vol / 1e6:.3f} L), 모선 길이 {sl:.2f}mm, 옆면 넓이 {math.pi * (R + r) * sl / 100:.1f} cm²")
+    if R > r:
+        L2 = sl * R / (R - r)
+        print(f"- 종이·판금 전개: 부채꼴 중심각 {360 * R / L2:.1f}°, 바깥 반지름 {L2:.1f}mm, 안쪽 반지름 {L2 - sl:.1f}mm")
+    print(REF)
+
+
+# ------------------------------------------------------------------ pulley
+def cmd_pulley(지름1="", 지름2="", rpm="", *_):
+    """pulley 구동지름 피동지름 [구동rpm] — 벨트·기어 속도비와 피동 회전수."""
+    a, b, n = _num(지름1), _num(지름2), _num(rpm)
+    if not a or not b or a <= 0 or b <= 0:
+        return print("쓰는 법: pulley 구동지름 피동지름 [구동rpm]   예: pulley 40 80 1200   (기어면 잇수를 넣어도 됨)")
+    ratio = b / a
+    print(f"속도비 {a:g}:{b:g} → 피동 회전수는 구동의 {1 / ratio:.3f}배, 토크는 약 {ratio:.2f}배(손실 제외)")
+    if n:
+        print(f"- 구동 {n:g}rpm이면 피동 약 {n / ratio:.0f}rpm")
+    print(REF)
+
+
+# ------------------------------------------------------------------ shrink
+_SHRINK = {"PLA": 0.3, "PETG": 0.4, "ABS": 0.8, "ASA": 0.6, "나일론": 1.5, "TPU": 0.5}
+
+
+def cmd_shrink(치수="", 재료="PLA", *_):
+    """shrink 100 ABS — 출력 수축을 미리 보정한 설계 치수(흔한 수축률 어림)."""
+    x = _num(치수)
+    키 = next((k for k in _SHRINK if k.upper() == 재료.upper()), None)
+    if not x or x <= 0 or 키 is None:
+        return print("쓰는 법: shrink 치수mm [재료]   예: shrink 100 ABS   (" + " ".join(_SHRINK) + ")")
+    r = _SHRINK[키]
+    print(f"{키}는 식으면서 보통 약 {r}% 줄어듭니다(출력 조건에 따라 크게 달라짐).")
+    print(f"- 목표 {x:g}mm → 설계 약 {x / (1 - r / 100):.2f}mm로 키우면 맞을 수 있어요")
+    print("작은 부품은 영향이 거의 없고, 큰 ABS·나일론 부품에서 중요합니다. 시험 조각으로 실제 값을 재서 맞추세요. " + REF)
+
+
+# ------------------------------------------------------------------ layers
+def cmd_layers(높이="", 층두께="0.2", *_):
+    """layers 60 0.2 — 높이·층 두께로 층 수."""
+    h, t = _num(높이), _num(층두께)
+    if not h or not t or h <= 0 or t <= 0:
+        return print("쓰는 법: layers 높이mm [층두께mm]   예: layers 60 0.2")
+    n = h / t
+    print(f"높이 {h:g}mm ÷ 층 {t:g}mm = 약 {n:.0f}층" + ("" if abs(n - round(n)) < 0.01 else " (딱 나누어떨어지지 않아 마지막 층이 달라질 수 있어요)"))
+    print("층을 얇게 하면 매끈하지만 시간이 비례해 늘어납니다(0.1mm는 0.2mm의 약 2배). " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -901,6 +975,11 @@ def 자체시험():
         cmd_it("25", "7")
         cmd_chamfer("1")
         cmd_rough("선삭")
+        cmd_partlist("몸통:1:PLA", "볼트M3:4:강철")
+        cmd_cone("80", "50", "100")
+        cmd_pulley("40", "80", "1200")
+        cmd_shrink("100", "ABS")
+        cmd_layers("60", "0.2")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -924,6 +1003,11 @@ def 자체시험():
     assert "공차 폭 21µm" in text, "it가 다릅니다"
     assert "빗변 1.41mm" in text, "chamfer가 다릅니다"
     assert "Ra 0.8~6.3" in text, "rough가 다릅니다"
+    assert "총 2종, 5개" in text, "partlist가 다릅니다"
+    assert "부피 337.7 cm³" in text, "cone이 다릅니다: " + text
+    assert "피동 약 600rpm" in text, "pulley가 다릅니다"
+    assert "설계 약 100.81mm" in text, "shrink가 다릅니다"
+    assert "약 300층" in text, "layers가 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
