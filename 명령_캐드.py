@@ -1184,6 +1184,73 @@ def cmd_brick(면적="", 쌓기="0.5B", *_):
     print("㎡당 매수는 흔한 표준 품셈 값입니다. 현행 품셈·벽돌 규격 확인, 개구부는 빼세요. " + REF)
 
 
+# ------------------------------------------------------------------ 목공·설비·전기
+_WOOD = {"소나무": 500, "삼나무": 380, "참나무": 750, "합판": 600, "MDF": 750}
+
+
+def cmd_lumber(가로mm="", 세로mm="", 길이mm="", 수종="소나무", *_):
+    """lumber 90 90 3000 [수종] — 각재 부피·재(材) 수·대략 무게."""
+    a, b, L = _num(가로mm), _num(세로mm), _num(길이mm)
+    k = next((x for x in _WOOD if x.upper() == 수종.upper()), None)
+    if not a or not b or not L or a <= 0 or b <= 0 or L <= 0 or k is None:
+        return print("쓰는 법: lumber 가로mm 세로mm 길이mm [수종]   예: lumber 90 90 3000 소나무   (" + " ".join(_WOOD) + ")")
+    v = a * b * L / 1e9
+    jae = v / (0.0303 * 0.0303 * 3.636)
+    print(f"{a:g}×{b:g}×{L:g}mm: 부피 {v * 1000:.2f} L ({v:.4f} m³), 약 {jae:.1f}재(1재 = 1치×1치×12자), {k} 기준 약 {v * _WOOD[k]:.1f}kg")
+    print("수종·함수율에 따라 밀도가 달라 무게는 어림입니다. 실제 규격은 건조 후 치수가 약간 작아질 수 있어요(제재·대패 치수 차이 확인). " + REF)
+
+
+def cmd_flow(지름mm="", 유속="1.5", *_):
+    """flow 50 1.5 — 배관 안지름(mm)·유속(m/s)으로 유량(L/분)."""
+    d, v = _num(지름mm), _num(유속)
+    if not d or not v or d <= 0 or v <= 0:
+        return print("쓰는 법: flow 안지름mm [유속m/s]   예: flow 50 1.5   (급수는 보통 1~2 m/s)")
+    q = math.pi / 4 * (d / 1000) ** 2 * v
+    print(f"안지름 {d:g}mm, 유속 {v:g}m/s: 유량 약 {q * 60000:.1f} L/분 ({q * 3600:.2f} m³/시간)")
+    print("관 안지름은 호칭 지름과 달라요(재질·두께별 확인). 마찰 손실·수압·소음 검토는 설비 설계 기준을 확인하세요. " + REF)
+
+
+def cmd_wire(길이m="", 전류A="", 단면mm2="", 전압V="220", *_):
+    """wire 50 10 2.5 220 — 구리 전선 길이·전류·단면적으로 전압강하(단상 왕복)."""
+    L, I, A, V = _num(길이m), _num(전류A), _num(단면mm2), _num(전압V)
+    if not L or not I or not A or not V or min(L, I, A, V) <= 0:
+        return print("쓰는 법: wire 편도길이m 전류A 단면적mm² [전압V]   예: wire 50 10 2.5 220")
+    drop = 2 * L * I * 0.0175 / A
+    print(f"편도 {L:g}m, {I:g}A, {A:g}mm²: 전압강하 약 {drop:.1f}V ({drop / V * 100:.1f}%)")
+    print("일반적으로 몇 % 이내로 제한하는 기준이 있으나 용도별 기준은 현행 전기설비기준 확인. 허용 전류·차단기 선정은 전기 기술자 몫입니다. " + REF)
+
+
+def cmd_amps(전력W="", 전압V="220", *_):
+    """amps 2000 220 — 전력(W)·전압으로 전류(A)와 차단기 여유 어림."""
+    P, V = _num(전력W), _num(전압V)
+    if not P or not V or P <= 0 or V <= 0:
+        return print("쓰는 법: amps 전력W [전압V]   예: amps 2000 220")
+    I = P / V
+    print(f"{P:g}W ÷ {V:g}V = 약 {I:.1f}A (역률 1 가정, 모터·형광등 등은 더 큼)")
+    print(f"- 연속 사용이면 전류의 125% 안팎({I * 1.25:.1f}A)을 보고 차단기·전선을 고르는 방식이 흔합니다. 실제 선정은 전기 기술자 확인. " + REF)
+
+
+def cmd_roof(스팬m="", 구배="4", *_):
+    """roof 6 4 — 맞배 지붕 스팬(m)과 구배(10 수평당 N)로 높이·경사 길이·각도."""
+    S, n = _num(스팬m), _num(구배)
+    if not S or not n or S <= 0 or n <= 0:
+        return print("쓰는 법: roof 스팬m 구배   예: roof 6 4   (구배 4 = 수평 10에 높이 4)")
+    run = S / 2
+    rise = run * n / 10
+    print(f"스팬 {S:g}m, 구배 {n:g}/10: 높이 {rise:.2f}m, 한쪽 경사 길이 {math.hypot(run, rise):.2f}m, 각도 {math.degrees(math.atan(n / 10)):.1f}°")
+    print(f"- 한쪽 지붕 면 길이 × 건물 길이로 지붕 면적을 구합니다. 눈·바람 하중과 재료별 최소 구배는 현행 기준 확인. " + REF)
+
+
+def cmd_belt(큰지름="", 작은지름="", 중심거리="", *_):
+    """belt 100 50 300 — 두 풀리 지름·중심거리로 벨트 길이(개방형)."""
+    D, d, C = _num(큰지름), _num(작은지름), _num(중심거리)
+    if not D or not d or not C or d > D or C <= (D - d) / 2 or min(D, d, C) <= 0:
+        return print("쓰는 법: belt 큰지름 작은지름 중심거리   예: belt 100 50 300   (같은 단위)")
+    L = 2 * C + math.pi * (D + d) / 2 + (D - d) ** 2 / (4 * C)
+    print(f"벨트 길이 약 {L:.1f}mm (개방형, 두 지름 {D:g}/{d:g}, 중심거리 {C:g})")
+    print("실제 벨트는 규격 길이(호칭)로 판매되니 가장 가까운 길이를 고르고 중심거리를 조절하세요. 지름은 피치 지름 기준. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1244,6 +1311,12 @@ def 자체시험():
         cmd_tile("10", "300", "600", "3")
         cmd_paint("50", "10", "2")
         cmd_brick("20", "0.5B")
+        cmd_lumber("90", "90", "3000")
+        cmd_flow("50", "1.5")
+        cmd_wire("50", "10", "2.5", "220")
+        cmd_amps("2000", "220")
+        cmd_roof("6", "4")
+        cmd_belt("100", "50", "300")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1291,6 +1364,12 @@ def 자체시험():
     assert "약 55장, 로스 10% 더하면 61장" in text, "tile이 다릅니다"
     assert "약 10.0리터" in text, "paint가 다릅니다"
     assert "약 1500매, 로스 5% 더하면 1575매" in text, "brick이 다릅니다"
+    assert "약 7.3재" in text, "lumber가 다릅니다"
+    assert "약 176.7 L/분" in text, "flow가 다릅니다"
+    assert "전압강하 약 7.0V (3.2%)" in text, "wire가 다릅니다"
+    assert "= 약 9.1A" in text, "amps가 다릅니다"
+    assert "높이 1.20m" in text, "roof가 다릅니다"
+    assert "약 837.7mm" in text, "belt가 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
