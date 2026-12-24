@@ -353,10 +353,12 @@ def _빠른투영(shape, eye, up, c):
     from nanocct.HLRAlgo import HLRAlgo_Projector
     from nanocct.HLRBRep import HLRBRep_PolyAlgo, HLRBRep_PolyHLRToShape
     BRepMesh_IncrementalMesh(shape.wrapped, 0.05, False, 0.3, True)
-    x = Vector(*up).cross(Vector(*eye))
+    x = Vector(*up).cross(Vector(*eye)).normalized()
+    y = Vector(*eye).normalized().cross(x)
+    cx, cy = c.dot(x), c.dot(y)  # 이 투영은 놓은 자리(원점)를 무시하고 방향만 쓰므로 가운데는 직접 뺀다
     algo = HLRBRep_PolyAlgo()
     algo.Load(shape.wrapped)
-    algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(c.X, c.Y, c.Z), gp_Dir(*eye), gp_Dir(x.X, x.Y, x.Z))))
+    algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(*eye), gp_Dir(x.X, x.Y, x.Z))))
     algo.Update()
     out = HLRBRep_PolyHLRToShape()
     out.Update(algo)
@@ -366,7 +368,7 @@ def _빠른투영(shape, eye, up, c):
         for n in names:
             part = getattr(out, n)()
             if part is not None and not part.IsNull():
-                토막 += [tuple((p.X, p.Y) for p in (e.position_at(0), e.position_at(1))) for e in Compound(part).edges()]
+                토막 += [tuple((p.X - cx, p.Y - cy) for p in (e.position_at(0), e.position_at(1))) for e in Compound(part).edges()]
         result.append(_잇기(토막))
     return result
 

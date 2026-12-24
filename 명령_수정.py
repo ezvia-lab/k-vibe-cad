@@ -311,6 +311,9 @@ def _찾기(재기, 처음, 목표, 단계=0.1):
 
 def cmd_goal(name="", 치수="", 목표="", *나머지):
     """goal 이름 두께 여유=2 [PETG] [적용] — 목표가 되는 치수를 거꾸로 찾는다."""
+    if "=" in 치수 and "=" not in 목표:  # "goal 이름 무게=60"처럼 바꿀 치수를 빼고 말하면 두께로 찾는다
+        나머지 = ((목표,) if 목표 else ()) + 나머지
+        치수, 목표 = "두께", 치수
     무엇, 등호, 글 = 목표.partition("=")
     if not 등호 or 무엇 not in GOALS:
         return print("쓰는 법: goal 이름 두께 여유=2 [PLA|PETG|ABS] [적용]\n목표로 쓸 수 있는 것: "
@@ -332,12 +335,15 @@ def cmd_goal(name="", 치수="", 목표="", *나머지):
         arm = module.get("ARM")
         if not arm or not arm.get("kg"):
             sys.exit("여유를 계산하려면 model.py에 ARM(힘을 받는 자리)과 걸 무게 \"kg\"이 있어야 합니다.")
-        if 치수 not in arm.values():
-            sys.exit(f"ARM이 '{치수}' 값을 따라가지 않아 여유가 바뀌지 않습니다. ARM에 \"두께\": \"{치수}\"처럼 이름으로 적어 주세요.")
 
-        def 재기(x):
-            팔, _ = kcad.arm_values(arm, {**params, 치수: x})
+        def 재기(x):  # ARM이 "두께"처럼 이름이든 PARAMS["두께"]든 따라가게 model.py를 새 값으로 다시 읽는다
+            칸 = {"__name__": "model", "__file__": str(path / "model.py")}
+            exec(compile(kcad.set_params(source, {치수: x}), "model.py", "exec"), 칸)
+            팔, _ = kcad.arm_values(칸["ARM"], 칸["PARAMS"])
             return kcad.holding_limit(팔)[재료] / 팔["kg"]
+
+        if abs(재기(지금) - 재기(지금 * 1.3)) < 1e-9:
+            sys.exit(f"ARM이 '{치수}' 값을 따라가지 않아 여유가 바뀌지 않습니다. ARM에 \"두께\": \"{치수}\"처럼 이름으로 적어 주세요.")
     else:
         def 재기(x):
             shape, _ = _짓기(path, kcad.set_params(source, {치수: float(x)}))
@@ -552,9 +558,44 @@ def _도막(e):
     return [(None if 닫힘 else 점[0], None if 닫힘 else 점[-1], 길이, 열쇠)]
 
 
+def _속한선(선들, 칸):
+    """곧은 선 [(시작, 끝)] 가운데 더 긴 선 위에 통째로 얹힌 것의 번호와, 일부만 겹친 곳의 수."""
+    방향별 = {}
+    for i, (a, b) in enumerate(선들):
+        d = math.dist(a, b)
+        ux, uy = (b[0] - a[0]) / d, (b[1] - a[1]) / d
+        if ux < -1e-6 or (abs(ux) <= 1e-6 and uy < 0):
+            ux, uy = -ux, -uy
+        t = sorted((a[0] * ux + a[1] * uy, b[0] * ux + b[1] * uy))
+        방향별.setdefault((round(ux, 4) + 0.0, round(uy, 4) + 0.0), []).append((a[0] * uy - a[1] * ux, t[0], t[1], i))
+    속함, 일부 = set(), 0
+    for 줄 in 방향별.values():
+        줄.sort()
+        묶음 = [[줄[0]]]
+        for x in 줄[1:]:
+            묶음[-1].append(x) if x[0] - 묶음[-1][-1][0] <= 칸 else 묶음.append([x])
+        for 한 in 묶음:
+            끝 = -math.inf
+            for _, t0, t1, i in sorted(한, key=lambda x: (round(x[1] / 칸), -x[2])):
+                if t1 <= 끝 + 칸:
+                    속함.add(i)
+                elif t0 < 끝 - 칸:
+                    일부 += 1
+                끝 = max(끝, t1)
+    return 속함, 일부
+
+
+def _선위(p, a, b, 칸):
+    """점 p가 곧은 선 a-b의 가운데쯤에 닿는지(선의 끝은 빼고). 옆 조각과 변을 같이 쓰는 도면은 열린 것이 아니다."""
+    d = math.dist(a, b)
+    t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / d
+    옆 = abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / d
+    return 옆 <= 칸 and 칸 < t < d - 칸
+
+
 def 레이저점검(msp, 배=1.0):
-    """자를 선을 모아 문제를 센다. {겹침, 열림: [자리], 짧음, 못자름: {종류: 수}, 길이_mm, 겹친도형: [entity]}."""
-    본, 겹친도형, 못, 끝들, 짧 = set(), [], {}, [], 0
+    """자를 선을 모아 문제를 센다. {겹침, 일부겹침, 열림: [자리], 짧음, 못자름: {종류: 수}, 길이_mm, 겹친도형: [entity]}."""
+    본, 겹친도형, 못, 끝들, 짧, 곧은 = set(), [], {}, [], 0, []
     길이합 = 겹침 = 0
     for e in msp:
         도막 = _도막(e)
@@ -573,9 +614,20 @@ def 레이저점검(msp, 배=1.0):
             새것 += 1
             길이합 += 길이 * 배
             짧 += 길이 * 배 < 0.1
-            if a is not None:
+            if a is not None and abs(math.dist(a, b) - 길이) < 1e-6:
+                곧은.append((a, b, 길이, e))
+            elif a is not None:
                 끝들 += [a, b]
         if 도막 and not 새것:
+            겹친도형.append(e)
+    속함, 일부 = _속한선([x[:2] for x in 곧은], 0.01 / 배)
+    for i, (a, b, 길이, e) in enumerate(곧은):
+        if i not in 속함:
+            끝들 += [a, b]
+            continue
+        겹침 += 1
+        길이합 -= 길이 * 배
+        if e.dxftype() == "LINE":  # 이어 그린 선(폴리라인)의 한 도막은 통째로 지울 수 없어 알리기만 한다
             겹친도형.append(e)
     # 0.05mm 안에 있는 끝끼리는 이어진 것으로 본다. 짝이 없는 끝 = 열린 선
     칸 = 0.05 / 배
@@ -585,9 +637,9 @@ def 레이저점검(msp, 배=1.0):
     열림 = []
     for (i, j), 점들 in 자리.items():
         이웃 = sum(math.dist(점들[0], q) <= 칸 for di in (-1, 0, 1) for dj in (-1, 0, 1) for q in 자리.get((i + di, j + dj), []))
-        if 이웃 == 1:
+        if 이웃 == 1 and not any(_선위(점들[0], a, b, 칸) for a, b, _, _ in 곧은):
             열림.append(점들[0])
-    return {"겹침": 겹침, "열림": 열림, "짧음": 짧, "못자름": 못, "길이_mm": 길이합, "겹친도형": 겹친도형, "선": len(본)}
+    return {"겹침": 겹침, "일부겹침": 일부, "열림": 열림, "짧음": 짧, "못자름": 못, "길이_mm": 길이합, "겹친도형": 겹친도형, "선": len(본)}
 
 
 def _붙이기(msp, 열림, 허용):
@@ -639,7 +691,9 @@ def cmd_laser(file="", *말들):
         곳 = ", ".join(f"({x:.1f}, {y:.1f})" for x, y in 봄["열림"][:4])
         문제.append(f"이어지지 않은 끝 {len(봄['열림'])}곳: {곳}{' …' if len(봄['열림']) > 4 else ''}. 모양이 닫히지 않아 떨어져 나오지 않습니다(일부러 넣은 칼집이면 괜찮습니다).")
     if 봄["겹침"]:
-        문제.append(f"똑같은 자리에 겹친 선 {봄['겹침']}개: 같은 곳을 두 번 태우고 견적도 늘어납니다.")
+        문제.append(f"다른 선 위에 겹친 선 {봄['겹침']}개: 같은 곳을 두 번 태우고 견적도 늘어납니다.")
+    if 봄["일부겹침"]:
+        문제.append(f"일부만 겹친 선 {봄['일부겹침']}곳: 겹친 만큼 두 번 탑니다. 캐드에서 한쪽 선을 줄여 주세요(고치기로는 손대지 않습니다).")
     if 봄["짧음"]:
         문제.append(f"0.1mm보다 짧은 부스러기 선 {봄['짧음']}개")
     if 봄["못자름"]:
@@ -667,7 +721,7 @@ def cmd_lasercut(name="", *말들):
     """lasercut 이름 [높이 Z] [커프 0.1] — 3D를 Z 높이에서 자른 단면을 레이저용 DXF(실제 크기, mm)로."""
     if not name:
         return print("쓰는 법: lasercut 이름 [높이 2] [커프 0.1]")
-    from build123d import ExportDXF, Kind, Plane, Unit, import_step, offset, section
+    from build123d import ExportDXF, Kind, Plane, Pos, Unit, import_step, offset, section
     path = kcad.project(name)
     본 = kcad.versions(path)
     if not 본:
@@ -680,7 +734,7 @@ def cmd_lasercut(name="", *말들):
         커프 = 값읽기(말[말.index("커프") + 1]) if "커프" in 말 else 0.0
     except (IndexError, ValueError) as e:
         sys.exit(f"높이·커프 뒤에 숫자를 적어 주세요({e}).")
-    면 = section(shape, Plane.XY.offset(z)).faces() if b.min.Z < z < b.max.Z else []
+    면 = section(shape, Plane.XY.offset(z)).moved(Pos(0, 0, -z)).faces() if b.min.Z < z < b.max.Z else []
     if not 면:
         sys.exit(f"그 높이에는 자를 모양이 없습니다(높이 0~{b.size.Z:g}mm 안에서).")
     파일 = 본[-1] / "레이저.dxf"
@@ -879,9 +933,15 @@ def cmd_explode(name="", 색="", *_):
     표 = []
     for n, (이름, 삼각) in enumerate(V.items(), 1):
         q = (삼각.reshape(-1, 3) - 기준) @ M.T
-        끝x = (q[:, 0].max() - cx) * 배 + 크기 / 2
-        y = 크기 / 2 - ((q[:, 1].min() + q[:, 1].max()) / 2 - cy) * 배
-        x = min(끝x + 60, 크기 - 30)
+        높이 = (q[:, 1].min() + q[:, 1].max()) / 2
+        변 = q.reshape(-1, 3, 3)
+        a, b = 변.reshape(-1, 3), 변[:, [1, 2, 0]].reshape(-1, 3)
+        걸침 = (a[:, 1] - 높이) * (b[:, 1] - 높이) < 0  # 그 높이에서 실제로 보이는 오른쪽 끝에 선을 댄다
+        a, b = a[걸침], b[걸침]
+        끝 = (a[:, 0] + (b[:, 0] - a[:, 0]) * (높이 - a[:, 1]) / (b[:, 1] - a[:, 1])).max() if len(a) else q[:, 0].max()
+        끝x = (끝 - cx) * 배 + 크기 / 2
+        y = 크기 / 2 - (높이 - cy) * 배
+        x = min(max(끝x, (q[:, 0].max() - cx) * 배 + 크기 / 2) + 60, 크기 - 30)
         d.line([(끝x - 6, y), (x - 20, y)], fill=(30, 41, 59), width=2)
         d.ellipse([x - 20, y - 20, x + 20, y + 20], fill="white", outline=(30, 41, 59), width=3)
         d.text((x, y), str(n), font=글꼴, fill=(30, 41, 59), anchor="mm")
@@ -897,7 +957,7 @@ def cmd_explode(name="", 색="", *_):
 def 자체시험():
     """계산이 틀리면 오류를 낸다(selftest가 부른다)."""
     import ezdxf
-    from build123d import Box, Cylinder, Pos
+    from build123d import Box, Compound, Cylinder, Pos
     from 도우미 import 구멍고치기, 나사산
     from 명령_건축 import holes_of
 
@@ -936,6 +996,23 @@ def 자체시험():
     같다(봄["길이_mm"], 39.7 + 4 * math.pi, "자르는 길이", 0.01)
     if _붙이기(msp, 봄["열림"], 0.5) != 1 or 레이저점검(msp)["열림"]:
         raise RuntimeError("레이저 점검: 0.3mm 틈을 못 붙였습니다")
+
+    msp = ezdxf.new().modelspace()
+    for a, b in [((0, 0), (50, 0)), ((10, 0), (30, 0)), ((40, 0), (70, 0))]:  # 하나는 긴 선 안에, 하나는 일부만 겹친다
+        msp.add_line(a, b)
+    봄 = 레이저점검(msp)
+    if (봄["겹침"], 봄["일부겹침"]) != (1, 1):
+        raise RuntimeError(f"레이저 점검: 안에 겹침 {봄['겹침']}, 일부 겹침 {봄['일부겹침']}")
+
+    둘 = Compound([Pos(30, -12, 7) * Box(20, 10, 14), Pos(60, 5, 20) * Cylinder(4, 40)])  # 원점에서 떨어진 물건
+    가운데 = 둘.bounding_box().center()
+    for 이름, 눈, 위 in [("정면", (0, -500, 0), (0, 0, 1)), ("우측면", (500, 0, 0), (0, 0, 1)), ("윗면", (0, 0, 500), (0, 1, 0))]:
+        선들, 가로, 세로 = kcad.views_of(둘)[이름]
+        for 방식, 줄들 in [("빠른", sum(kcad._빠른투영(둘, 눈, 위, 가운데), [])), ("정확한", [p for _, p in 선들])]:
+            for i, 폭 in enumerate((가로, 세로)):
+                값 = [q[i] for p in 줄들 for q in p]
+                같다(min(값), -폭 / 2, f"도면 {이름} {방식} 그림 자리", 0.05)
+                같다(max(값), 폭 / 2, f"도면 {이름} {방식} 그림 자리", 0.05)
 
     판 = Box(40, 20, 5) - Pos(-10, 0, 0) * Cylinder(2, 5) - Pos(10, 0, 0) * Cylinder(2, 5)
     자리들 = [(h[2], h[3]) for h in holes_of(판)]

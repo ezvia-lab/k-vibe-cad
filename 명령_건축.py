@@ -7,7 +7,6 @@ import math
 import re
 import shutil
 import tempfile
-import warnings
 from collections import Counter
 from pathlib import Path
 
