@@ -1,0 +1,558 @@
+"""캐드 쓰는 사람이 자주 찾는 계산·검사 명령: props(무게·무게중심), section(단면도), interfere(간섭 검사),
+fit(끼워맞춤 H7/g6), stack(공차 쌓기), gear(기어 치수), unit(단위 바꾸기), measure(구멍 사이 거리),
+bolt(나사 구멍 치수), grid(격자 구멍), pcd(원형 구멍), cutlist(판재 재단), expand(열팽창·수축), bend(판금 전개), stock(소재 무게), taper(테이퍼).
+모두 참고용. 새 패키지 없이 build123d·표준 라이브러리만 쓴다. kcad는 함수 안에서 늦게 불러온다.
+"""
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+REF = "※ 참고용이며 안전을 보증하지 않습니다."
+# 재료별 밀도 g/cm3 (흔한 값, 가정)
+DENSITY = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "나일론": 1.14, "알루미늄": 2.70, "강철": 7.85, "스테인리스": 8.0,
+           "황동": 8.5, "구리": 8.96, "아크릴": 1.19, "소나무": 0.5, "합판": 0.6, "콘크리트": 2400 / 1000}
+
+
+def _k():
+    import kcad
+    return kcad
+
+
+def _step(name):
+    """(작업 폴더, 최신 버전 폴더, 모양) — build 한 model.step을 읽는다. 못 하면 안내하고 None."""
+    from build123d import import_step
+    k = _k()
+    try:
+        path = k.project(name)
+    except SystemExit as e:
+        print(e.code)
+        return None
+    done = k.versions(path)
+    if not done or not (done[-1] / "model.step").exists():
+        print(f"{name}: 먼저 build 하세요(model.step이 없습니다).")
+        return None
+    return path, done[-1], import_step(str(done[-1] / "model.step"))
+
+
+def _num(text):
+    m = re.search(r"-?\d+(?:\.\d+)?", str(text).replace(",", ""))
+    return float(m.group()) if m else None
+
+
+# ------------------------------------------------------------------ props
+def cmd_props(이름="", 재료="PLA", *_):
+    """props 이름 [재료] — 부피·겉넓이·무게·무게중심·크기."""
+    if not 이름:
+        return print("쓰는 법: props 이름 [재료]   예: props 상자 PETG\n재료: " + " ".join(DENSITY))
+    got = _step(이름)
+    if not got:
+        return
+    shape = got[2]
+    rho = DENSITY.get(재료)
+    if rho is None:
+        return print(f"재료 '{재료}'를 모릅니다. 가능한 말: " + " ".join(DENSITY))
+    vol, area = shape.volume, sum(f.area for f in shape.faces())
+    c, b = shape.center(), shape.bounding_box()
+    print(f"{이름} 물성 ({재료} 밀도 {rho} g/cm³ 가정)")
+    print(f"- 부피 {vol / 1000:.2f} cm³, 겉넓이 {area / 100:.1f} cm²")
+    print(f"- 무게 {vol / 1000 * rho:.1f} g (속이 꽉 찬 것으로 계산. 출력물은 채움·벽에 따라 적습니다: cost 명령)")
+    print(f"- 무게중심 x={c.X:.1f}, y={c.Y:.1f}, z={c.Z:.1f} mm (바닥에서 높이 {c.Z - b.min.Z:.1f}mm, 전체 높이 {b.size.Z:.1f}mm)")
+    print(f"- 크기 {b.size.X:.1f} × {b.size.Y:.1f} × {b.size.Z:.1f} mm")
+    print(REF)
+
+
+# ------------------------------------------------------------------ section
+def _polys(face, step=24):
+    """면의 바깥·안쪽 테두리를 점 목록으로."""
+    out = []
+    for wire in [face.outer_wire()] + list(face.inner_wires()):
+        pts = []
+        for edge in wire.edges():
+            n = 2 if str(edge.geom_type).upper().endswith("LINE") else step
+            seg = [edge.position_at(i / (n - 1)) for i in range(n)]
+            pts += seg if not pts else seg[1:]
+        out.append(pts)
+    return out
+
+
+def cmd_section(이름="", 축="", 위치="", *_):
+    """section 이름 [x|y|z] [위치mm] — 잘라 본 단면도(해칭) SVG. 기본: 앞뒤(y) 방향 가운데."""
+    if not 이름:
+        return print("쓰는 법: section 이름 [x|y|z] [위치]  예: section 상자 y   (가운데를 앞에서 본 단면)\n  z=수평으로 자름(위에서 봄), y=앞뒤로 자름, x=좌우로 자름. 위치는 모양 가운데에서 mm만큼(+/-)")
+    got = _step(이름)
+    if not got:
+        return
+    from build123d import Face, Plane
+    path, ver, shape = got
+    axis = (축 or "y").lower()
+    if axis not in "xyz" or len(axis) != 1:
+        return print("축은 x, y, z 중 하나로 말해 주세요.")
+    b = shape.bounding_box()
+    mid = {"x": b.center().X, "y": b.center().Y, "z": b.center().Z}[axis]
+    pos = mid + (_num(위치) or 0.0)
+    big = max(b.size.X, b.size.Y, b.size.Z) * 3
+    plane = {"x": Plane.YZ, "y": Plane.XZ, "z": Plane.XY}[axis].offset(0)
+    origin = {"x": (pos, 0, 0), "y": (0, pos, 0), "z": (0, 0, pos)}[axis]
+    from build123d import Location, Vector
+    plane = Plane(origin=origin, x_dir=plane.x_dir, z_dir=plane.z_dir)
+    cut = shape.intersect(Face.make_rect(big, big, plane))
+    faces = list(cut.faces()) if cut is not None else []
+    if not faces:
+        return print("그 위치에서는 잘리는 곳이 없습니다. 위치를 모양 안쪽으로 바꿔 보세요.")
+    # 2D 좌표: z자름=(x,y), y자름=(x,z), x자름=(y,z). y자름은 앞(-Y)에서 보므로 x가 오른쪽.
+    pick = {"z": lambda p: (p.X, p.Y), "y": lambda p: (p.X, p.Z), "x": lambda p: (p.Y, p.Z)}[axis]
+    loops = []
+    for f in faces:
+        loops.append([[pick(p) for p in ring] for ring in _polys(f)])
+    xs = [x for fl in loops for ring in fl for x, _ in ring]
+    ys = [y for fl in loops for ring in fl for _, y in ring]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    w, h = x1 - x0, y1 - y0
+    pad = max(w, h) * 0.12 + 6
+    sc = 1.0
+    vw, vh = w + 2 * pad, h + 2 * pad + 8
+    d = []
+    for fl in loops:
+        for ring in fl:
+            d.append("M" + "L".join(f"{x - x0 + pad:.3f} {y1 - y + pad:.3f}" for x, y in ring) + "Z")
+    name = {"z": "수평 단면(위에서 본)", "y": "앞뒤 단면(앞에서 본)", "x": "좌우 단면(오른쪽에서 본)"}[axis]
+    gap = max(w, h) / 40 + 1.2
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.2f} {vh:.2f}" width="{900}" height="{900 * vh / vw:.0f}">'
+           f'<defs><pattern id="h" width="{gap:.2f}" height="{gap:.2f}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+           f'<line x1="0" y1="0" x2="0" y2="{gap:.2f}" stroke="#222" stroke-width="{gap / 12:.3f}"/></pattern></defs>'
+           f'<rect width="100%" height="100%" fill="#fff"/>'
+           f'<path d="{"".join(d)}" fill="url(#h)" fill-rule="evenodd" stroke="#111" stroke-width="{max(w, h) / 300 + 0.2:.3f}"/>'
+           f'<text x="{pad}" y="{vh - 4:.2f}" font-size="{vw / 45:.2f}" font-family="Malgun Gothic, sans-serif">{name} · {axis}={pos:.1f}mm · {w:.1f}×{h:.1f}mm · 참고용</text></svg>')
+    target = ver / f"단면도_{axis}.svg"
+    target.write_text(svg, encoding="utf-8")
+    print(f"단면도: {target} ({name}, {axis}={pos:.1f}mm, 잘린 면 {len(faces)}개, 사선 해칭)")
+    print("여러 곳을 보려면 위치를 바꿔 다시 말해 주세요(예: section 상자 z 10). " + REF)
+
+
+# ------------------------------------------------------------------ interfere
+def cmd_interfere(이름1="", 이름2="", dx="0", dy="0", dz="0", *_):
+    """interfere 이름1 이름2 [dx dy dz] — 두 부품이 겹치는지(간섭). 이름2를 dx·dy·dz(mm)만큼 옮겨 본다."""
+    if not 이름1 or not 이름2:
+        return print("쓰는 법: interfere 이름1 이름2 [옮길 x y z]   예: interfere 상자 상자뚜껑 0 0 30")
+    a, b = _step(이름1), _step(이름2)
+    if not a or not b:
+        return
+    from build123d import Location
+    mv = tuple(_num(v) or 0.0 for v in (dx, dy, dz))
+    moved = b[2].moved(Location(mv))
+    common = a[2].intersect(moved)
+    parts = list(common) if hasattr(common, "__iter__") and not hasattr(common, "volume") else ([common] if common is not None else [])
+    parts = [x for x in parts if getattr(x, "volume", 0) > 0]
+    vol = sum(x.volume for x in parts)
+    if vol < 1e-3:
+        print(f"겹치지 않습니다({이름1} ↔ {이름2}, {이름2}를 {mv}mm 옮김).")
+        ab, bb = a[2].bounding_box(), moved.bounding_box()
+        gx = max(ab.min.X - bb.max.X, bb.min.X - ab.max.X, 0)
+        gy = max(ab.min.Y - bb.max.Y, bb.min.Y - ab.max.Y, 0)
+        gz = max(ab.min.Z - bb.max.Z, bb.min.Z - ab.max.Z, 0)
+        print(f"바깥 상자 기준 떨어진 거리: x {gx:.1f}, y {gy:.1f}, z {gz:.1f} mm (딱 맞는 끼움이면 틈 0.3mm가 있어야 합니다)")
+    else:
+        cb = max(parts, key=lambda x: x.volume).bounding_box()
+        print(f"겹칩니다: 부피 {vol:.1f} mm³ ({vol / 1000:.3f} cm³), 겹친 곳 크기 {cb.size.X:.1f}×{cb.size.Y:.1f}×{cb.size.Z:.1f}mm")
+        print("끼워 맞추는 부품이면 정상일 수 있으니 위치(옮길 값)를 확인하세요.")
+    print(REF)
+
+
+# ------------------------------------------------------------------ fit
+# 기본 공차 등급 IT (μm): 호칭 치수 구간(초과~이하) 별 IT5~IT9. ISO 286-1 / KS B 0401 표 값(원문 확인 필요).
+_IT_RANGES = [(1, 3), (3, 6), (6, 10), (10, 18), (18, 30), (30, 50), (50, 80), (80, 120), (120, 180)]
+_IT = {5: [4, 5, 6, 8, 9, 11, 13, 15, 18], 6: [6, 8, 9, 11, 13, 16, 19, 22, 25], 7: [10, 12, 15, 18, 21, 25, 30, 35, 40],
+       8: [14, 18, 22, 27, 33, 39, 46, 54, 63], 9: [25, 30, 36, 43, 52, 62, 74, 87, 100]}
+
+
+def _it(grade, d):
+    for i, (lo, hi) in enumerate(_IT_RANGES):
+        if lo < d <= hi:
+            return _IT[grade][i], (lo, hi)
+    return None, None
+
+
+def _shaft_dev(letter, grade, d, rng):
+    """축 위·아래 치수 허용차(μm) (es, ei). 기초 치수 허용차는 ISO 286 식으로 어림(반올림 차이가 있을 수 있음)."""
+    dm = math.sqrt(rng[0] * rng[1]) if rng[0] >= 3 else math.sqrt(1 * 3)
+    it, _ = _it(grade, d)
+    if letter == "h":
+        es = 0.0
+    elif letter == "g":
+        es = -2.5 * dm ** 0.34
+    elif letter == "f":
+        es = -5.5 * dm ** 0.41
+    elif letter == "e":
+        es = -11 * dm ** 0.41
+    elif letter == "k":
+        ei = 0.6 * dm ** (1 / 3) if grade <= 7 else 0.0
+        return round(ei + it), round(ei)
+    elif letter == "n":
+        ei = 5 * dm ** 0.34
+        return round(ei + it), round(ei)
+    else:
+        return None
+    es = round(es)
+    return es, es - it
+
+
+def cmd_fit(지름="", 맞춤="H7/g6", *_):
+    """fit 지름 H7/g6 — 구멍·축 한계 치수(구멍 기준 H, 축 e f g h k n). 3D 출력 때 권장 틈도 알려 준다."""
+    d = _num(지름)
+    if d is None or "/" not in 맞춤:
+        return print("쓰는 법: fit 지름mm 맞춤   예: fit 10 H7/g6   (구멍은 H, 축은 e f g h k n 과 등급 5~9)\n흔한 맞춤: H7/g6 정밀 미끄럼, H7/h6 미끄럼, H7/f7 헐거운, H7/k6 중간, H7/n6 억지에 가까움")
+    hole, shaft = 맞춤.split("/", 1)
+    mh, ms = re.fullmatch(r"H(\d)", hole.strip()), re.fullmatch(r"([a-z])(\d)", shaft.strip())
+    if not mh or not ms or int(mh.group(1)) not in _IT or int(ms.group(2)) not in _IT:
+        return print("구멍은 H와 등급(5~9) 하나, 축은 e f g h k n 중 하나와 등급(5~9)으로 말해 주세요. 예: H7/g6")
+    it_h, rng = _it(int(mh.group(1)), d)
+    if it_h is None:
+        return print("지름은 1mm 넘고 180mm 이하로 말해 주세요.")
+    dev = _shaft_dev(ms.group(1), int(ms.group(2)), d, rng)
+    if dev is None:
+        return print("축 기호는 e f g h k n 만 지원합니다.")
+    es, ei = dev
+    h_max, h_min = d + it_h / 1000, d
+    s_max, s_min = d + es / 1000, d + ei / 1000
+    print(f"Ø{d:g} {맞춤} (구간 {rng[0]}~{rng[1]}mm, 단위 mm)")
+    print(f"- 구멍: {h_min:.3f} ~ {h_max:.3f}  (+{it_h}μm / 0)")
+    print(f"- 축  : {s_min:.3f} ~ {s_max:.3f}  ({es:+d}μm / {ei:+d}μm)")
+    loose, tight = h_max - s_min, h_min - s_max
+    kind = "헐거운 끼워맞춤" if tight > 0 else "억지 끼워맞춤" if loose < 0 else "중간 끼워맞춤"
+    print(f"- 틈: 최대 {loose:+.3f}, 최소 {tight:+.3f} → {kind}")
+    print("3D 프린터(FDM)는 이 정밀도가 안 나옵니다. 출력물끼리는 구멍을 0.2~0.4mm 크게(규칙 0.3mm) 잡고 시험 조각으로 맞춰 보세요.")
+    print("값은 ISO 286 식으로 어림한 것입니다. 제출·가공용은 KS B 0401 표 원문으로 확인하세요. " + REF)
+
+
+# ------------------------------------------------------------------ stack
+def cmd_stack(*항목):
+    """stack 10±0.1 -4±0.05 … — 공차 쌓기(최악 경우·제곱합). '-'는 빼는 치수."""
+    if not 항목:
+        return print("쓰는 법: stack 치수±공차 …   예: stack 50±0.2 -20±0.1 -28±0.1   (앞에 -를 붙이면 틈에서 빼는 치수)")
+    total, worst, sq = 0.0, 0.0, 0.0
+    for it in 항목:
+        m = re.fullmatch(r"\s*([+-]?\d+(?:\.\d+)?)\s*(?:[±+]\s*/?-?\s*(\d+(?:\.\d+)?))?\s*", it.replace("+-", "±"))
+        if not m:
+            return print(f"'{it}'을 읽지 못했습니다. 예: 50±0.2")
+        v, t = float(m.group(1)), float(m.group(2) or 0)
+        total += v
+        worst += t
+        sq += t * t
+        print(f"- {v:+g} ± {t:g}")
+    print(f"결과 치수(틈): {total:.3f} mm")
+    print(f"최악의 경우 ±{worst:.3f} → {total - worst:.3f} ~ {total + worst:.3f}")
+    print(f"통계(제곱합) ±{math.sqrt(sq):.3f} → {total - math.sqrt(sq):.3f} ~ {total + math.sqrt(sq):.3f}")
+    if total - worst < 0:
+        print("주의: 최악의 경우 틈이 0 아래(부딪힘)가 됩니다. 공차를 줄이거나 틈을 더 주세요.")
+    print(REF)
+
+
+# ------------------------------------------------------------------ gear
+def cmd_gear(모듈="", 잇수1="", 잇수2="", *_):
+    """gear 모듈 잇수 [잇수2] — 평기어 치수(표준 기어, 압력각 20°)."""
+    m, z1 = _num(모듈), _num(잇수1)
+    if not m or not z1:
+        return print("쓰는 법: gear 모듈 잇수 [맞물릴 잇수]   예: gear 2 20 40   (모듈 2, 20잇수와 40잇수)")
+    zs = [z1] + ([_num(잇수2)] if _num(잇수2) else [])
+    print(f"표준 평기어, 모듈 {m:g}, 압력각 20° (KS B 1400 계열의 일반식, 원문 확인 필요)")
+    for z in zs:
+        print(f"- 잇수 {z:g}: 피치원 지름 {m * z:g}, 이끝원 지름 {m * (z + 2):g}, 이뿌리원 지름 {m * (z - 2.5):g}, 이 높이 {2.25 * m:g}, 원주 피치 {math.pi * m:.3f}")
+    if len(zs) == 2:
+        print(f"- 중심 거리 {m * (zs[0] + zs[1]) / 2:g}mm, 속도비 {zs[1] / zs[0]:.3f}:1 (큰 기어가 {zs[1] / zs[0]:.2f}배 느리게 돕니다)")
+        print("  3D 프린트 기어는 중심 거리에 0.2~0.4mm 여유를 더하세요.")
+    if min(zs) < 17:
+        print("주의: 잇수 17개 미만이면 이뿌리가 파여(언더컷) 약해집니다.")
+    print(REF)
+
+
+# ------------------------------------------------------------------ unit
+UNITS = {"mm": 1.0, "밀리": 1.0, "cm": 10.0, "센티": 10.0, "m": 1000.0, "미터": 1000.0, "인치": 25.4, "in": 25.4, "피트": 304.8, "ft": 304.8,
+         "자": 303.03, "치": 30.303, "푼": 3.0303, "간": 1818.18, "척": 303.03}
+AREA = {"㎡": 1.0, "m2": 1.0, "평": 3.305785, "ft2": 0.092903, "제곱피트": 0.092903}
+
+
+def cmd_unit(값="", 단위="mm", *_):
+    """unit 값 단위 — 길이(mm cm m 인치 피트 자 치 푼 간)와 넓이(평 ㎡) 바꾸기."""
+    v = _num(값)
+    if v is None:
+        return print("쓰는 법: unit 값 단위   예: unit 3 인치   unit 30 평   unit 2.5 자")
+    if 단위 in AREA:
+        sq = v * AREA[단위]
+        return print(f"{v:g}{단위} = {sq:.2f}㎡ = {sq / 3.305785:.2f}평 = {sq / 0.092903:.1f}제곱피트")
+    if 단위 not in UNITS:
+        return print("단위는 mm cm m 인치 피트 자 치 푼 간 평 ㎡ 중에서 말해 주세요.")
+    mm = v * UNITS[단위]
+    print(f"{v:g}{단위} = {mm:g}mm = {mm / 10:g}cm = {mm / 1000:g}m = {mm / 25.4:.3f}인치 = {mm / 304.8:.3f}피트 = {mm / 303.03:.3f}자")
+    print("도면은 mm로 만듭니다. (인치 화면 크기는 대각선 길이이니 가로·세로는 따로 확인)")
+
+
+# ------------------------------------------------------------------ measure
+def cmd_measure(이름="", 번호1="", 번호2="", *_):
+    """measure 이름 번호1 번호2 — build 한 구멍 두 개 사이의 거리(치수 도면 번호)."""
+    if not 이름 or not 번호1 or not 번호2:
+        return print("쓰는 법: measure 이름 구멍번호 구멍번호   예: measure 벽걸이고리 1 2  (번호는 치수도면.svg의 번호)")
+    k = _k()
+    try:
+        path = k.project(이름)
+    except SystemExit as e:
+        return print(e.code)
+    done = k.versions(path)
+    if not done:
+        return print("먼저 build 하세요.")
+    holes = json.loads((done[-1] / "info.json").read_text(encoding="utf-8")).get("구멍") or []
+    by = {h["번호"]: h for h in holes}
+    try:
+        a, b = by[int(번호1)], by[int(번호2)]
+    except (KeyError, ValueError):
+        return print(f"구멍 번호가 없습니다. 있는 번호: {sorted(by) or '구멍이 없습니다'}")
+    axes = [k_ for k_ in "xyz" if k_ in a and k_ in b]
+    if not axes:
+        return print("두 구멍이 서로 다른 면에 있어 바로 거리를 잴 수 없습니다.")
+    diff = {ax: b[ax] - a[ax] for ax in axes}
+    dist = math.sqrt(sum(v * v for v in diff.values()))
+    print(f"구멍 {번호1}(Ø{a['지름_mm']}, {a['면']}) ↔ 구멍 {번호2}(Ø{b['지름_mm']}, {b['면']})")
+    print("- " + ", ".join(f"{ax} 방향 {abs(v):g}mm" for ax, v in diff.items()) + f" → 중심 사이 {dist:.2f}mm")
+    gap = dist - (a["지름_mm"] + b["지름_mm"]) / 2
+    print(f"- 구멍 가장자리 사이 {gap:.2f}mm" + (" (1.2mm 미만이면 사이 벽이 얇습니다)" if len(axes) == 2 and gap < 1.2 else ""))
+    print(REF)
+
+
+# ------------------------------------------------------------------ bolt
+# 나사별 (통과구멍, 머리 구멍 지름, 머리 구멍 깊이, 탭 밑구멍, 열삽입 구멍) mm. 보통 알려진 값, 원문(ISO 273·4762) 확인 필요.
+BOLT = {"M2": (2.4, 4.5, 2.2, 1.6, 3.2), "M2.5": (2.9, 5.5, 2.8, 2.05, 3.6), "M3": (3.4, 6.5, 3.4, 2.5, 4.0), "M4": (4.5, 8.0, 4.4, 3.3, 5.6),
+        "M5": (5.5, 10.0, 5.4, 4.2, 6.4), "M6": (6.6, 11.0, 6.5, 5.0, 8.0), "M8": (9.0, 15.0, 8.6, 6.8, 10.0), "M10": (11.0, 18.0, 10.8, 8.5, 12.0)}
+
+
+def cmd_bolt(나사="", *_):
+    """bolt M4 — 통과 구멍·머리 묻는 구멍·탭 밑구멍·열삽입 구멍 치수."""
+    key = 나사.upper().replace("엠", "M")
+    if key not in BOLT:
+        return print("쓰는 법: bolt 나사   예: bolt M4   (지원: " + " ".join(BOLT) + ")")
+    t, cb, cd, tap, ins = BOLT[key]
+    print(f"{key} 구멍 치수 (mm)")
+    print(f"- 통과 구멍(볼트가 헐겁게 지나감) Ø{t}  → 3D 출력은 Ø{t + 0.2:.1f} 권장")
+    print(f"- 머리 묻는 구멍(육각 구멍 볼트): Ø{cb} 깊이 {cd}  → 출력은 Ø{cb + 0.3:.1f}")
+    print(f"- 탭 밑구멍(나사산 직접 내기): Ø{tap}  (플라스틱에 직접 조이면 약해 반복 조립엔 부적합)")
+    print(f"- 열삽입 너트 구멍(인두로 박는 황동 너트): Ø{ins} 안팎 (너트 규격표 확인)")
+    print("model.py에서는 도우미의 나사 구멍 함수를 쓰면 됩니다. 값은 흔한 표 기준이니 쓰는 볼트로 시험 조각을 뽑아 맞춰 보세요. " + REF)
+
+
+# ------------------------------------------------------------------ grid / pcd
+def cmd_grid(가로="", 세로="", 개수x="", 개수y="", 여백="0", *_):
+    """grid 가로 세로 개수x 개수y [여백] — 판 위에 구멍을 격자로 놓을 때 중심 좌표."""
+    try:
+        w, h, nx, ny, m = float(가로), float(세로), int(개수x), int(개수y), float(여백 or 0)
+    except ValueError:
+        return print("쓰는 법: grid 가로 세로 개수x 개수y [여백]   예: grid 100 60 4 3 10   (여백은 가장자리에서 첫 구멍 중심까지)")
+    if nx < 1 or ny < 1:
+        return print("개수는 1 이상이어야 합니다.")
+    dx = (w - 2 * m) / (nx - 1) if nx > 1 else 0
+    dy = (h - 2 * m) / (ny - 1) if ny > 1 else 0
+    print(f"{w:g}×{h:g}mm 판, {nx}×{ny}={nx * ny}개, 간격 x {dx:.2f}mm · y {dy:.2f}mm, 가장자리 여백 {m:g}mm")
+    rows = []
+    for j in range(ny):
+        rows.append(", ".join(f"({m + i * dx:.1f},{m + j * dy:.1f})" for i in range(nx)))
+    print("좌표(왼쪽 아래 모서리 기준 x,y mm), 아래 줄부터:")
+    for r in rows:
+        print("  " + r)
+    print("가운데 기준으로 쓰려면 x에서 가로/2, y에서 세로/2를 빼세요. " + REF)
+
+
+def cmd_pcd(지름="", 개수="", 시작각="0", *_):
+    """pcd 지름 개수 [시작각] — 원 위에 같은 간격으로 놓는 구멍 좌표(볼트 원, 플랜지)."""
+    try:
+        d, n, a0 = float(지름), int(개수), float(시작각 or 0)
+    except ValueError:
+        return print("쓰는 법: pcd 원지름 개수 [시작각도]   예: pcd 60 6   (지름 60mm 원 위 6개)")
+    if n < 1:
+        return print("개수는 1 이상이어야 합니다.")
+    r = d / 2
+    print(f"원 지름(PCD) {d:g}mm, {n}개, {360 / n:.2f}° 간격, 시작 {a0:g}° (오른쪽=0°, 반시계)")
+    for i in range(n):
+        a = math.radians(a0 + 360 * i / n)
+        print(f"- {i + 1}번 {a0 + 360 * i / n:.1f}°: ({r * math.cos(a):.2f}, {r * math.sin(a):.2f})")
+    if n > 1:
+        print(f"이웃 구멍 중심 거리 {2 * r * math.sin(math.pi / n):.2f}mm. 좌표는 원 가운데가 (0,0). " + REF)
+
+
+# ------------------------------------------------------------------ cutlist
+def cmd_cutlist(판="", *부품):
+    """cutlist 1220x2440 600x400 600x400x2 … — 판재 재단 배치(톱날 두께 3mm)와 재단도 SVG."""
+    def parse(t):
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*(\d+))?\s*", t)
+        return (float(m.group(1)), float(m.group(2)), int(m.group(3) or 1)) if m else None
+    sheet = parse(판) if 판 else None
+    if not sheet or not 부품:
+        return print("쓰는 법: cutlist 판가로x판세로 부품가로x부품세로[x개수] …   예: cutlist 1220x2440 600x400x4 300x300x2\n톱날 두께는 3mm로 잡고, 결을 신경 쓰지 않고 돌려 놓을 수 있다고 가정합니다.")
+    W, H, _ = sheet
+    kerf = 3.0
+    items = []
+    for t in 부품:
+        p = parse(t)
+        if not p:
+            return print(f"'{t}'을 읽지 못했습니다. 예: 600x400x2")
+        a, b, n = p
+        if max(a, b) > max(W, H) or min(a, b) > min(W, H):
+            return print(f"{t}는 판({W:g}×{H:g})보다 큽니다.")
+        items += [(max(a, b), min(a, b)) for _ in range(n)]
+    items.sort(key=lambda x: (-x[1], -x[0]))
+    sheets = []  # 각 판: 줄(shelf) 목록 [y, 줄높이, 쓴 가로], 놓인 조각 [(x,y,w,h)]
+    for (a, b) in items:
+        placed = False
+        for sh in sheets:
+            for shelf in sh["shelves"]:
+                for (pw, ph) in ((a, b), (b, a)):
+                    if ph <= shelf["h"] and shelf["used"] + pw <= W:
+                        sh["pieces"].append((shelf["used"], shelf["y"], pw, ph))
+                        shelf["used"] += pw + kerf
+                        placed = True
+                        break
+                if placed:
+                    break
+            if placed:
+                break
+            ytop = sum(s["h"] + kerf for s in sh["shelves"])
+            for (pw, ph) in ((a, b), (b, a)):
+                if ytop + ph <= H and pw <= W:
+                    sh["shelves"].append({"y": ytop, "h": ph, "used": pw + kerf})
+                    sh["pieces"].append((0, ytop, pw, ph))
+                    placed = True
+                    break
+            if placed:
+                break
+        if not placed:
+            pw, ph = (a, b) if a <= W and b <= H else (b, a)
+            sheets.append({"shelves": [{"y": 0, "h": ph, "used": pw + kerf}], "pieces": [(0, 0, pw, ph)]})
+    area = sum(a * b for a, b in items)
+    total = len(sheets) * W * H
+    print(f"판 {W:g}×{H:g}mm, 부품 {len(items)}개 → 판 {len(sheets)}장 필요 (톱날 {kerf:g}mm 가정)")
+    print(f"부품 넓이 합 {area / 1e6:.2f}㎡, 판 넓이 {total / 1e6:.2f}㎡, 버리는 부분 {100 * (1 - area / total):.1f}%")
+    k = _k()
+    out = k.ROOT / "projects"
+    out.mkdir(exist_ok=True)
+    gap = 40
+    svg = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {(W + gap) * len(sheets):.0f} {H + 60:.0f}" width="{min(1600, 360 * len(sheets))}">',
+           '<rect width="100%" height="100%" fill="#fff"/>']
+    for i, sh in enumerate(sheets):
+        ox = i * (W + gap)
+        svg.append(f'<rect x="{ox}" y="40" width="{W}" height="{H}" fill="#f4efe6" stroke="#333" stroke-width="3"/>')
+        svg.append(f'<text x="{ox}" y="30" font-size="28" font-family="Malgun Gothic">{i + 1}번 판 · {W:g}×{H:g}</text>')
+        for (x, y, w, h) in sh["pieces"]:
+            svg.append(f'<rect x="{ox + x}" y="{40 + y}" width="{w}" height="{h}" fill="#cfe3ff" stroke="#145" stroke-width="2"/>')
+            svg.append(f'<text x="{ox + x + w / 2}" y="{40 + y + h / 2}" font-size="{max(14, min(w, h) / 6):.0f}" text-anchor="middle" font-family="Malgun Gothic">{w:g}×{h:g}</text>')
+        print(f"- {i + 1}번 판: {len(sh['pieces'])}조각 " + ", ".join(f"{w:g}×{h:g}" for _, _, w, h in sh["pieces"]))
+    svg.append("</svg>")
+    (out / "재단도.svg").write_text("".join(svg), encoding="utf-8")
+    print(f"재단도: {out / '재단도.svg'}")
+    print("줄 단위로 놓는 간단한 방법이라 최적은 아닙니다(더 아끼려면 재단 프로그램 확인). 결·두께·판 가장자리 손상은 반영하지 않았습니다. " + REF)
+
+
+# ------------------------------------------------------------------ expand
+CTE = {"PLA": 68, "PETG": 60, "ABS": 90, "ASA": 95, "나일론": 80, "아크릴": 70, "알루미늄": 23, "강철": 12, "스테인리스": 17, "황동": 19, "구리": 17}  # 1e-6/K, 흔한 값
+SHRINK = {"PLA": 0.3, "PETG": 0.4, "ABS": 0.7, "ASA": 0.6, "나일론": 1.5}  # 출력 후 수축 %, 흔한 값(가정)
+
+
+def cmd_expand(길이="", 재료="PLA", 온도차="30", *_):
+    """expand 길이 재료 온도차 — 온도가 바뀔 때 늘어나는 길이와 출력 수축 보정."""
+    L, dT = _num(길이), _num(온도차)
+    if L is None or dT is None:
+        return print("쓰는 법: expand 길이mm 재료 온도차   예: expand 200 PLA 40   (자동차 안 여름 같은 곳)\n재료: " + " ".join(CTE))
+    a = CTE.get(재료)
+    if a is None:
+        return print(f"재료 '{재료}'를 모릅니다. 가능한 말: " + " ".join(CTE))
+    d = L * a * 1e-6 * dT
+    print(f"{재료} {L:g}mm가 {dT:g}℃ 변하면 {d:.3f}mm 늘어납니다(열팽창 {a}×10⁻⁶/℃ 가정). 끼움 틈에 이만큼 여유를 더 두세요.")
+    if 재료 in SHRINK:
+        s = SHRINK[재료]
+        print(f"출력 수축: {재료}는 식으면서 약 {s}% 줄 수 있어 {L:g}mm가 {L * s / 100:.2f}mm 짧아질 수 있습니다(프린터·온도마다 다름). 꼭 맞아야 하면 시험 조각을 재서 크기를 {100 + s:.1f}%로 키워 보세요.")
+    print(REF)
+
+
+# ------------------------------------------------------------------ bend
+def cmd_bend(두께="", 각도="", 안쪽반지름="", 바깥1="", 바깥2="", K="0.33", *_):
+    """bend 두께 각도 안쪽R 바깥치수1 바깥치수2 [K] — 판금 굽힘 전개 길이."""
+    try:
+        t, ang, r, a, b, k = (float(x) for x in (두께, 각도, 안쪽반지름, 바깥1, 바깥2, K or 0.33))
+    except ValueError:
+        return print("쓰는 법: bend 두께 굽힘각도 안쪽반지름 바깥치수1 바깥치수2 [K계수]   예: bend 2 90 2 30 40   (2T 판을 90°로 접어 겉 치수 30·40)\nK 계수는 보통 0.33~0.5(재료·금형마다 다름)")
+    th = math.radians(ang)
+    ba = th * (r + k * t)
+    ossb = math.tan(th / 2) * (r + t)
+    bd = 2 * ossb - ba
+    print(f"판금 {t:g}T, 굽힘 {ang:g}°, 안쪽 R{r:g}, K={k:g}")
+    print(f"- 굽힘 허용(BA, 중립면 호 길이) {ba:.3f}mm")
+    print(f"- 굽힘 공제(BD) {bd:.3f}mm")
+    print(f"- 펼친 길이 = {a:g} + {b:g} − {bd:.3f} = {a + b - bd:.2f}mm")
+    print("K 계수와 실제 길이는 시험 굽힘으로 확인하세요(스프링백도 있음). " + REF)
+
+
+# ------------------------------------------------------------------ stock
+def cmd_stock(종류="", *값):
+    """stock 판|봉|파이프|각파이프 … — 재료 무게(소재 구매·운반 어림)."""
+    use = list(값)
+    rho, mat = 7.85, "강철"
+    for m in list(DENSITY):
+        if m in use:
+            rho, mat = DENSITY[m], m
+            use.remove(m)
+    try:
+        v = [float(x) for x in use]
+    except ValueError:
+        v = []
+    form = {"판": (3, "가로 세로 두께", lambda a, b, c: a * b * c), "봉": (2, "지름 길이", lambda d, l: math.pi * d * d / 4 * l),
+            "파이프": (3, "바깥지름 안지름 길이", lambda d, i, l: math.pi * (d * d - i * i) / 4 * l),
+            "각파이프": (4, "가로 세로 두께 길이", lambda a, b, t, l: (a * b - (a - 2 * t) * (b - 2 * t)) * l)}
+    if 종류 not in form or len(v) != form[종류][0]:
+        return print("쓰는 법: stock 종류 치수… [재료]   (mm, 재료 기본 강철)\n  stock 판 300 200 3 알루미늄\n  stock 봉 20 1000\n  stock 파이프 30 26 1000 스테인리스\n  stock 각파이프 40 20 2 1000\n재료: " + " ".join(DENSITY))
+    vol = form[종류][2](*v)
+    print(f"{종류} {' × '.join(f'{x:g}' for x in v)}mm ({form[종류][1]}), {mat} 밀도 {rho} g/cm³ 가정")
+    print(f"- 부피 {vol / 1000:.1f} cm³, 무게 {vol / 1000 * rho:.1f} g ({vol / 1000 * rho / 1000:.2f} kg)")
+    print("가격은 어림하지 않습니다(업체 단가 확인). " + REF)
+
+
+# ------------------------------------------------------------------ taper
+def cmd_taper(*값):
+    """taper 큰지름 작은지름 길이 — 원뿔(테이퍼) 각도·구배."""
+    try:
+        D, d, L = (float(x) for x in 값[:3])
+    except ValueError:
+        D = None
+    if D is None or len(값) < 3 or L <= 0:
+        return print("쓰는 법: taper 큰지름 작은지름 길이   예: taper 20 10 50   (지름이 20에서 10으로 줄어드는 길이 50)")
+    half = math.degrees(math.atan((D - d) / 2 / L))
+    ratio = (D - d) / L
+    print(f"테이퍼: 반각 {half:.3f}°, 전체 각 {2 * half:.3f}°, 구배(지름 변화/길이) 1:{1 / ratio:.2f} = {ratio * 100:.2f}%" if ratio else "지름이 같아 테이퍼가 아닙니다.")
+    print("출력 때 45° 넘게 벌어지는 면은 받침이 필요합니다. " + REF)
+
+
+# ------------------------------------------------------------------ 자체시험
+def 자체시험():
+    import contextlib
+    import io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cmd_fit("10", "H7/g6")
+        cmd_stack("50±0.2", "-20±0.1", "-28±0.1")
+        cmd_gear("2", "20", "40")
+        cmd_unit("3", "인치")
+        cmd_pcd("60", "6")
+        cmd_grid("100", "60", "4", "3", "10")
+        cmd_bend("2", "90", "2", "30", "40")
+        cmd_stock("봉", "20", "1000")
+        cmd_taper("20", "10", "50")
+        cmd_expand("200", "PLA", "40")
+        cmd_bolt("M4")
+    text = out.getvalue()
+    assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
+    assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
+    assert "결과 치수(틈): 2.000" in text, "stack 합이 다릅니다"
+    assert "중심 거리 60" in text, "gear 중심 거리가 다릅니다"
+    assert "76.2mm" in text, "unit 인치가 다릅니다"
+    assert "(30.00, 0.00)" in text and "(-30.00, 0.00)" in text, "pcd 좌표가 다릅니다"
+    assert "4×3=12개" in text, "grid 개수가 다릅니다"
+    assert "굽힘 공제(BD) 3.8" in text, "bend 공제가 다릅니다"
+    assert "무게 2466." in text, "stock 봉 무게가 다릅니다"
+    assert "Ø4.5" in text, "bolt M4 값이 다릅니다"
+    print("캐드 계산 명령 시험: 통과")

@@ -64,8 +64,8 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:  # model.py에서 "from 도우미 import *"가 되도록
     sys.path.insert(0, str(ROOT))
 PROJECTS = ROOT / "projects"
-HOOKS = ("도우미", "명령_출력", "명령_건축")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
-EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음")  # 명령을 더 가진 파일
+HOOKS = ("도우미", "명령_출력", "명령_건축", "명령_양식")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
+EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음", "명령_캐드")  # 명령을 더 가진 파일
 PLA_DENSITY = 1.24  # g/cm3
 WORKER = ROOT / ".worker.json"  # 켜 둔 3D 엔진의 주소(포트·암호)
 IDLE = 600  # 초. 이만큼 일이 없으면 켜 둔 엔진이 스스로 꺼진다
@@ -192,7 +192,7 @@ def set_params(source, changes):
     return data.decode("utf-8")
 
 
-CAD_FILES = ("model.stl", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
+CAD_FILES = ("model.stl", "model.step", "도면.svg", "도면_KS.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
 
 
 def material_names():
@@ -1177,7 +1177,7 @@ def cmd_order(name, count="1", material="PLA", color="", *_):
         sheet += "\n".join(__import__("명령_출력").주문서(name, count, material, color)) + "\n납기: (직접 적어 주세요)\n"
     except Exception:
         sheet += "재질: (PLA / PETG / ABS)\n색상:\n수량:\n납기: (직접 적어 주세요)\n"
-    files = [f for f in ("model.stl", "model.3mf", "model.step", "도면.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
+    files = [f for f in ("model.stl", "model.3mf", "model.step", "도면.svg", "도면_KS.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
              if (out / f).exists()]
     files += sorted(f.name for f in out.glob("*.stl") if f.name.startswith(("부품_", "조각_", "핀")))
     sheet += f"첨부: {', '.join(files)}\n"
