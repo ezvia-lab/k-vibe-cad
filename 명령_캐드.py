@@ -2563,7 +2563,74 @@ _길이종류 = ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "SPLINE")
 _도면단위 = {1: ("인치", 0.0254), 2: ("피트", 0.3048), 4: ("mm", 0.001), 5: ("cm", 0.01), 6: ("m", 1.0), 3: ("마일", 1609.344), 7: ("km", 1000.0)}
 
 
-def _도면읽기(path, 단위=""):
+def _oda경로찾기():
+    """ODA File Converter 위치를 찾아 ezdxf에 알린다(환경 변수 KCAD_ODA 또는 흔한 설치 위치)."""
+    import os
+    import ezdxf
+    후보 = [os.environ.get("KCAD_ODA", "")]
+    for 뿌리 in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""), os.environ.get("LOCALAPPDATA", ""), "D:\\_dl_oda\\app"):
+        if 뿌리:
+            후보 += [str(x) for x in Path(뿌리).glob("ODA/*/ODAFileConverter.exe")] + [str(Path(뿌리) / "ODAFileConverter.exe")]
+    for c in 후보:
+        if c and Path(c).exists():
+            ezdxf.options.set("odafc-addon", "win_exec_path", c)
+            return c
+    return ""
+
+
+def _pdf읽기(p, 축척, 쪽):
+    """벡터 PDF에서 색·굵기별 선 길이(m)와 반복되는 글자(기호 이름) 개수를 센다. 축척 필요(예: 100 → 1:100)."""
+    try:
+        import pymupdf as fz
+    except ImportError:
+        try:
+            import fitz as fz
+        except ImportError:
+            raise ValueError("PDF를 읽는 PyMuPDF가 없습니다(선택 설치: .venv\\Scripts\\python -m pip install pymupdf. 라이선스는 AGPL 또는 유료)")
+    try:
+        doc = fz.open(str(p))
+    except Exception:
+        raise ValueError("PDF를 열 수 없습니다(손상됐거나 암호가 걸림). 스캔·사진 PDF는 `qty`로 AI가 눈으로 센 수량표를 쓰세요.")
+    if not doc.page_count or not doc[0].get_drawings():
+        raise ValueError("이 PDF에는 선(벡터)이 없어 스캔·사진 PDF로 보입니다. AI가 눈으로 보고 세어서 `qty` 수량표로 견적을 냅니다.")
+    if not 1 <= 쪽 <= len(doc):
+        raise ValueError(f"쪽은 1~{len(doc)} 사이로 말해 주세요")
+    page = doc[쪽 - 1]
+    if not 축척:
+        raise ValueError(f"PDF는 축척을 알아야 길이를 잽니다. 도면 표제란의 축척(예: 1:100)을 `축척 100`으로 말해 주세요 (이 PDF는 {len(doc)}쪽, 용지 {page.rect.width / 72 * 25.4:.0f}×{page.rect.height / 72 * 25.4:.0f}mm)")
+    배 = 축척 / 72 * 0.0254  # PDF 1pt → 실제 m
+    길이, 가닥 = {}, 0
+    for d in page.get_drawings():
+        c = d.get("color")
+        if c is None:
+            continue
+        열쇠 = "색#%02x%02x%02x 굵기%.2f" % (*(int(round(v * 255)) for v in c[:3]), d.get("width") or 0)
+        L = 0.0
+        for it in d["items"]:
+            if it[0] == "l":
+                L += math.dist((it[1].x, it[1].y), (it[2].x, it[2].y))
+            elif it[0] == "re":
+                r = it[1]
+                L += 2 * (r.width + r.height)
+            elif it[0] == "c":
+                pts = [it[1], it[2], it[3], it[4]]
+                L += sum(math.dist((a.x, a.y), (b.x, b.y)) for a, b in zip(pts, pts[1:]))
+            elif it[0] == "qu":
+                q = it[1]
+                L += math.dist((q.ul.x, q.ul.y), (q.ur.x, q.ur.y)) * 2 + math.dist((q.ul.x, q.ul.y), (q.ll.x, q.ll.y)) * 2
+        if L:
+            길이[열쇠] = 길이.get(열쇠, 0) + L * 배
+            가닥 += 1
+    글자 = {}
+    for w in page.get_text("words"):
+        t = w[4].strip()
+        if 1 <= len(t) <= 12 and not t.replace(",", "").replace(".", "").isdigit():
+            글자[t] = 글자.get(t, 0) + 1
+    개수 = {k_: v for k_, v in 글자.items() if v >= 2}
+    return 개수, 길이, f"PDF {쪽}/{len(doc)}쪽, 축척 1:{축척:g}(말씀하신 값, 선 굵기·색별 길이이고 글자는 도면 안 글자 개수)", 0
+
+
+def _도면읽기(path, 단위="", 축척=None, 쪽=1):
     """DXF에서 블록 개수·레이어별 길이(m)를 센다. (개수dict, 길이dict, 단위말, 겹친선수)"""
     try:
         import ezdxf
@@ -2582,11 +2649,14 @@ def _도면읽기(path, 단위=""):
                     "수량표(눈으로 세어 적은 값, 길이는 m)", 0)
         except (OSError, ValueError, AttributeError) as e:
             raise ValueError(f"수량표를 읽지 못했습니다: {e}")
-    if ext in (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".gif"):
+    if ext == ".pdf":
+        return _pdf읽기(p, 축척, 쪽)
+    if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".gif"):
         raise ValueError("그림·사진·PDF는 프로그램이 자동으로 못 셉니다. AI가 그림을 눈으로 보고 세어서 `qty 이름 AP=5 케이블=17m …`로 수량표를 만든 뒤 그 수량표로 견적을 냅니다(길이는 도면의 축척·치수선으로 환산하고, 센 결과를 사용자에게 보여 확인받습니다).")
     if ext == ".dwg":
         try:
             from ezdxf.addons import odafc
+            _oda경로찾기()
             if not odafc.is_installed():
                 raise ImportError
             doc = odafc.readfile(str(p))
@@ -2652,12 +2722,28 @@ def _도면읽기(path, 단위=""):
     return 개수, 길이, 말, 겹침
 
 
-def cmd_takeoff(file="", 단위="", *_):
+def _읽기옵션(옵션):
+    """['mm', '축척', '100', '쪽', '2', '이름', 'x'] → 단위, 축척, 쪽, 이름"""
+    옵션 = list(옵션)
+    out = {"축척": None, "쪽": 1, "이름": ""}
+    for key in ("축척", "쪽", "이름"):
+        if key in 옵션:
+            i = 옵션.index(key)
+            v = 옵션[i + 1] if i + 1 < len(옵션) else ""
+            옵션 = 옵션[:i] + 옵션[i + 2:]
+            out[key] = (_num(v) if key != "이름" else v)
+            if key == "쪽":
+                out[key] = int(out[key] or 1)
+    return (옵션[0] if 옵션 else ""), out["축척"], out["쪽"], out["이름"]
+
+
+def cmd_takeoff(file="", *옵션):
     """takeoff 도면.dxf [mm|cm|m|인치|피트] — 도면에서 블록 개수·레이어별 길이를 센다."""
     if not file:
         return print("쓰는 법: takeoff 도면.dxf [단위]   (DXF만. DWG는 캐드에서 DXF로 저장)")
     try:
-        개수, 길이, 말, 겹침 = _도면읽기(file, 단위)
+        단위, 축척, 쪽, _ = _읽기옵션(옵션)
+        개수, 길이, 말, 겹침 = _도면읽기(file, 단위, 축척, 쪽)
     except ValueError as e:
         return print(e)
     print(f"도면 단위: {말}")
@@ -2735,16 +2821,9 @@ def cmd_estimate(file="", 표파일="", *옵션):
         return
     if not file or not 표파일:
         return print("쓰는 법: estimate 도면.dxf 단가표.json [단위] [이름 저장이름]   처음이면 먼저 estimate 양식 (빈 단가표 만들기)")
-    단위, 이름 = "", ""
-    옵션 = list(옵션)
-    if "이름" in 옵션:
-        i = 옵션.index("이름")
-        이름 = 옵션[i + 1] if i + 1 < len(옵션) else ""
-        옵션 = 옵션[:i] + 옵션[i + 2:]
-    if 옵션:
-        단위 = 옵션[0]
+    단위, 축척, 쪽, 이름 = _읽기옵션(옵션)
     try:
-        개수, 길이, 말, 겹침 = _도면읽기(file, 단위)
+        개수, 길이, 말, 겹침 = _도면읽기(file, 단위, 축척, 쪽)
         표 = json.loads(Path(표파일).read_text(encoding="utf-8-sig"))
         줄, 합, 빠진블록, 빠진레이어, 빈칸 = _견적계산(개수, 길이, 표)
     except (ValueError, OSError, json.JSONDecodeError) as e:
@@ -2849,8 +2928,8 @@ def _수량표시험():
     f = str(Path(d) / "수량표.json")
     cmd_qty(f, "AP=5", "케이블=17m")
     cmd_estimate(f, _견적시험()[1])
-    (Path(d) / "x.pdf").write_bytes(b"%PDF-1.4")
-    cmd_takeoff(str(Path(d) / "x.pdf"))
+    (Path(d) / "x.png").write_bytes(b"png")
+    cmd_takeoff(str(Path(d) / "x.png"))
 
 
 # ------------------------------------------------------------------ 자체시험
