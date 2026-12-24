@@ -704,6 +704,10 @@ def cmd_build(name, *_):
     if "명령_그물.캐드로" in 글 or "받은 모양은 삼각형이" in 글:  # 받은 STL·GLB는 삼각형 그대로 고친다
         import 명령_그물
         return 명령_그물.짓기(path)
+    if (path / "원본.stl").exists():  # 삼각형이 많은 STL은 캐드 모양으로 바꾸면 도면 그리다 멈춘다
+        import 명령_그물
+        if 명령_그물.무거운가(path, 글):
+            return 명령_그물.짓기(path)
     try:
         module = runpy.run_path(str(path / "model.py"))
         shape = module["build"]()

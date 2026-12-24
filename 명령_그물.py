@@ -686,6 +686,7 @@ def _한일(V, 일, 비, 알림):
 
 
 # ---------------------------------------------------------------- 받은 모양을 고칠 수 있는 물건(작업 폴더)으로
+도면한계 = 1500  # 받은 STL이 이보다 많으면 정면·우측면 도면을 그리지 않는다(9천 개면 6분이 넘게 멈췄다)
 많은삼각형 = 5000  # 이보다 많으면 캐드 모양으로 바꾸지 않고 삼각형 그대로 다룬다
 _남길이름 = ("PRINTER", "SPLIT", "LOAD", "MOUNT", "ARM", "TEST", "중요", "도면정보", "원하는크기")
 _틀글 = '''# 남이 만든 3D 파일(STL·OBJ·GLB…)을 받아 고치는 작업입니다. 삼각형 모양 그대로 고칩니다.
@@ -733,6 +734,15 @@ def 그물인가(path, source=None):
         return False
     쓴말 = {x.id for f in 함수들 if f.name == "build" for x in ast.walk(f) if isinstance(x, ast.Name)}
     return bool(쓴말) and 쓴말 <= {"scale", "load", "PARAMS", "덧붙이기", "_덧붙이기전", "덧붙인일"}
+
+
+def 무거운가(path, source=None):
+    """open으로 받은 STL이 도면을 그리기에 삼각형이 너무 많으면 True(그때는 삼각형 그대로 고친다)."""
+    파일 = _받은파일(path)
+    if 파일 is None or not 그물인가(path, source):
+        return False
+    import 명령_출력
+    return len(명령_출력.삼각형읽기(파일)) > 도면한계
 
 
 def 그물model(source, path):
@@ -932,6 +942,14 @@ def 짓기(name):
 
 def 자체시험():
     """삼각형 상자(남이 준 STL처럼)를 뚫고·옮기고·깎고·비워도 닫힌 모양인지 본다."""
+    import tempfile
+    import kcad
+    with tempfile.TemporaryDirectory() as 곳:  # open으로 받은 STL: 많으면 삼각형 그대로, 적으면 도면까지
+        곳 = Path(곳)
+        (곳 / "model.py").write_text(kcad.OPEN_TEMPLATE.replace("__EXT__", ".stl"), encoding="utf-8")
+        for 수, 답 in ((도면한계 + 1, True), (12, False)):
+            (곳 / "원본.stl").write_bytes(bytes(80) + int(수).to_bytes(4, "little") + (np.arange(12, dtype="<f4").tobytes() + b"\0\0") * 수)
+            assert 무거운가(곳) is 답, f"받은 STL 삼각형 {수}개의 길이 잘못 골라졌습니다"
     P, 면들 = 상자((0, 0, 0), (60, 40, 30))
     V = np.array([[P[i] for i in (f[0], f[k], f[k + 1])] for f in 면들 for k in range(1, len(f) - 1)], float)
 
