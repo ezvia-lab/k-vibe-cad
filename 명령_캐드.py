@@ -1379,6 +1379,58 @@ def cmd_rc(저항ohm="", 용량uF="", *_):
     print("실제 커패시터는 오차(±20%도 흔함)와 누설이 있습니다. " + REF)
 
 
+# ------------------------------------------------------------------ 가공·기계 기초
+_TAPD = {"M3": (0.5, 2.5), "M4": (0.7, 3.3), "M5": (0.8, 4.2), "M6": (1.0, 5.0), "M8": (1.25, 6.8), "M10": (1.5, 8.5), "M12": (1.75, 10.2)}
+
+
+def cmd_tapdrill(나사="M6", *_):
+    """tapdrill M6 — 탭 가공용 밑구멍 지름(보통 나사)."""
+    k = 나사.upper()
+    if k not in _TAPD:
+        return print("쓰는 법: tapdrill M6   (" + " ".join(_TAPD) + ")")
+    pitch, d = _TAPD[k]
+    print(f"{k} (피치 {pitch:g}mm): 탭 밑구멍 약 {d:g}mm 드릴")
+    print("3D 프린트 구멍에 탭을 낼 때는 수축 때문에 더 작게 나오니 시험 출력 후 조정하세요. 탭·드릴 규격은 제조사 표 확인. " + REF)
+
+
+def cmd_feed(날수="", rpm="", 날당이송mm="", *_):
+    """feed 2 3000 0.03 — 날 수·회전수·날당 이송으로 테이블 이송속도(mm/분)."""
+    z, n, fz = _num(날수), _num(rpm), _num(날당이송mm)
+    if not z or not n or not fz or min(z, n, fz) <= 0:
+        return print("쓰는 법: feed 날수 rpm 날당이송mm   예: feed 2 3000 0.03")
+    print(f"{z:g}날 × {n:g}rpm × {fz:g}mm = 이송속도 {z * n * fz:.0f} mm/분")
+    print("날당 이송은 공구·재료 제조사 권장값을 쓰세요(소형 CNC는 낮게 시작). " + REF)
+
+
+def cmd_lever(힘N="", 팔1mm="", 팔2mm="", *_):
+    """lever 100 300 100 — 지레(받침점 기준 입력 팔 1, 출력 팔 2)로 출력 힘."""
+    F, a, b = _num(힘N), _num(팔1mm), _num(팔2mm)
+    if not F or not a or not b or min(F, a, b) <= 0:
+        return print("쓰는 법: lever 입력힘N 입력팔mm 출력팔mm   예: lever 100 300 100")
+    print(f"입력 {F:g}N × {a:g}mm ÷ {b:g}mm = 출력 {F * a / b:.1f}N (이득 {a / b:.2f}배, 이동거리는 반대로 {b / a:.2f}배)")
+    print("마찰·휨은 빼고 계산한 이상값입니다. 받침점·축 강도는 별도 점검. " + REF)
+
+
+def cmd_pressure(지름mm="", 압력bar="", *_):
+    """pressure 50 6 — 실린더 지름(mm)·압력(bar)으로 밀어내는 힘."""
+    d, p = _num(지름mm), _num(압력bar)
+    if not d or not p or d <= 0 or p <= 0:
+        return print("쓰는 법: pressure 지름mm 압력bar   예: pressure 50 6")
+    F = math.pi / 4 * (d / 1000) ** 2 * p * 1e5
+    print(f"지름 {d:g}mm, {p:g}bar: 힘 약 {F:.0f}N (약 {F / 9.80665:.0f}kgf)")
+    print("피스톤 로드 쪽은 면적이 줄어 당기는 힘이 작습니다. 마찰 손실·안전율은 제조사 확인. " + REF)
+
+
+def cmd_power(토크Nm="", rpm="", *_):
+    """power 2 3000 — 토크(N·m)와 회전수로 축 출력(W)."""
+    T, n = _num(토크Nm), _num(rpm)
+    if not T or not n or T <= 0 or n <= 0:
+        return print("쓰는 법: power 토크Nm rpm   예: power 2 3000")
+    P = T * n * 2 * math.pi / 60
+    print(f"{T:g}N·m × {n:g}rpm = 축 출력 약 {P:.0f}W ({P / 745.7:.2f}마력)")
+    print("효율·정격 토크 범위는 모터 사양서 확인. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1458,6 +1510,11 @@ def 자체시험():
         cmd_drywall("20")
         cmd_ohm("12", "2")
         cmd_rc("10000", "100")
+        cmd_tapdrill("M6")
+        cmd_feed("2","3000","0.03")
+        cmd_lever("100","300","100")
+        cmd_pressure("50","6")
+        cmd_power("2","3000")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1525,4 +1582,9 @@ def 자체시험():
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
+    assert '탭 밑구멍 약 5mm' in text, 'tapdrill이 다릅니다'
+    assert '이송속도 180 mm/분' in text, 'feed이 다릅니다'
+    assert '출력 300.0N' in text, 'lever이 다릅니다'
+    assert '힘 약 1178N' in text, 'pressure이 다릅니다'
+    assert '축 출력 약 628W' in text, 'power이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
