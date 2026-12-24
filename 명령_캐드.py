@@ -1877,6 +1877,76 @@ def cmd_overhang(각도="", *_):
     print("흔히 45° 안팎을 기준으로 삼습니다. 프린터·냉각·재료마다 달라 시험 출력으로 확인하세요(check 명령). " + REF)
 
 
+# ------------------------------------------------------------------ 통신·영상 설비 계산
+def cmd_dbm(값="", *_):
+    """dbm 0 / dbm 10mW — dBm ↔ mW 변환."""
+    s = str(값).lower()
+    if not s:
+        return print("쓰는 법: dbm 20   (dBm→mW)  또는  dbm 100mw   (mW→dBm)")
+    if s.endswith("mw"):
+        mw = _num(s[:-2])
+        if not mw or mw <= 0:
+            return print("쓰는 법: dbm 100mw")
+        print(f"{mw:g}mW = {10 * math.log10(mw):.2f}dBm")
+    else:
+        d = _num(s)
+        if d is None:
+            return print("쓰는 법: dbm 20")
+        print(f"{d:g}dBm = {10 ** (d / 10):.4g}mW")
+    print("광·무선 수신 감도·손실 계산에 씁니다(3dB 감소 = 절반). " + REF)
+
+
+def cmd_bitrate(크기="", 속도="", *_):
+    """bitrate 500MB 100Mbps — 파일 크기와 속도로 전송 시간."""
+    import re as _re
+    mt = _re.fullmatch(r"([\d.]+)\s*(kb|mb|gb|tb)", str(크기).lower())
+    ms = _re.fullmatch(r"([\d.]+)\s*(kbps|mbps|gbps)", str(속도).lower())
+    if not mt or not ms:
+        return print("쓰는 법: bitrate 크기(KB|MB|GB|TB) 속도(Kbps|Mbps|Gbps)   예: bitrate 500MB 100Mbps")
+    size_bits = float(mt.group(1)) * {"kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12}[mt.group(2)] * 8
+    bps = float(ms.group(1)) * {"kbps": 1e3, "mbps": 1e6, "gbps": 1e9}[ms.group(2)]
+    if bps <= 0:
+        return print("속도는 0보다 커야 합니다.")
+    t = size_bits / bps
+    print(f"{크기} ÷ {속도} = 약 {t:.1f}초 ({t / 60:.1f}분), 실제는 오버헤드로 보통 10~30% 더 걸립니다")
+    print("저장 용량은 8비트=1바이트로 계산했습니다(1MB=1,000,000바이트 기준). " + REF)
+
+
+def cmd_cctv(대수="", 해상도Mbps="", 일수="", *_):
+    """cctv 16 4 30 — CCTV 대수·카메라당 Mbps·보관 일수로 필요한 저장 용량."""
+    n, b, d = _num(대수), _num(해상도Mbps), _num(일수)
+    if not n or not b or not d or min(n, b, d) <= 0:
+        return print("쓰는 법: cctv 대수 카메라당Mbps 보관일수   예: cctv 16 4 30   (상시 녹화 기준)")
+    tb = n * b * 1e6 / 8 * 86400 * d / 1e12
+    print(f"{n:g}대 × {b:g}Mbps × {d:g}일 상시 녹화 ≈ {tb:.2f}TB (여유 20% 더하면 {tb * 1.2:.2f}TB)")
+    print("움직임 녹화·압축 방식(H.265 등)에 따라 크게 줄 수 있습니다. 법정 보관 기준은 현행 확인. " + REF)
+
+
+def cmd_poe(*와트):
+    """poe 6.5 12.95 15.4 — PoE 장비 소비 전력 합과 스위치 예산 판단."""
+    w = []
+    for a in 와트:
+        v = _num(a)
+        if v is None or v <= 0:
+            return print("쓰는 법: poe 장비1W 장비2W …   예: poe 6.5 12.95 15.4")
+        w.append(v)
+    if not w:
+        return print("쓰는 법: poe 장비1W 장비2W …   예: poe 6.5 12.95 15.4")
+    s = sum(w)
+    print(f"장비 {len(w)}대 합계 {s:.2f}W → 스위치 PoE 예산은 최소 {s * 1.2:.1f}W(여유 20%) 이상으로 고르세요")
+    print("PoE 급전 등급(802.3af 15.4W / at 30W / bt 60·90W)과 케이블 길이(최대 100m)도 확인하세요. " + REF)
+
+
+def cmd_wavelen(주파수GHz="", *_):
+    """wavelen 2.4 — 주파수(GHz)로 파장·안테나 1/4 길이."""
+    f = _num(주파수GHz)
+    if not f or f <= 0:
+        return print("쓰는 법: wavelen 주파수GHz   예: wavelen 2.4")
+    lam = 299.792458 / f
+    print(f"{f:g}GHz: 파장 {lam:.1f}mm, 1/4 파장 안테나 {lam / 4:.1f}mm, 1/2 파장 {lam / 2:.1f}mm")
+    print("실제 안테나는 도체·유전체 영향으로 짧아집니다. 전파법 적합 인증이 필요한 제품은 별도 확인. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2002,6 +2072,12 @@ def 자체시험():
         cmd_walls("0.45","1.2mm")
         cmd_topbottom("0.2","5")
         cmd_overhang("45")
+        cmd_dbm("20")
+        cmd_dbm("100mw")
+        cmd_bitrate("500MB","100Mbps")
+        cmd_cctv("16","4","30")
+        cmd_poe("6.5","12.95","15.4")
+        cmd_wavelen("2.4")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2115,4 +2191,10 @@ def 자체시험():
     assert '벽 3줄 필요' in text, 'walls2이 다릅니다'
     assert '두께 1.00mm' in text, 'topbottom이 다릅니다'
     assert '대부분 서포트 없이' in text, 'overhang이 다릅니다'
+    assert '20dBm = 100mW' in text, 'dbm이 다릅니다'
+    assert '100mW = 20.00dBm' in text, 'dbm2이 다릅니다'
+    assert '약 40.0초' in text, 'bitrate이 다릅니다'
+    assert '≈ 20.74TB' in text, 'cctv이 다릅니다'
+    assert '합계 34.85W' in text, 'poe이 다릅니다'
+    assert '파장 124.9mm' in text, 'wavelen이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
