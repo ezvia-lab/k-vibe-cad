@@ -10,7 +10,7 @@
 
 먼저 내려받습니다(또는 이 페이지의 Code → Download ZIP):
 
-    git clone https://github.com/rui3ku-collab/k-vibe-cad
+    git clone https://github.com/ezvia-lab/k-vibe-cad
 
 그 폴더에서 `설치.bat`을 두 번 누르면 끝납니다(파이썬 3.10 이상 필요). 직접 하려면:
 
