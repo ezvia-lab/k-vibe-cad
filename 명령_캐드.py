@@ -2057,6 +2057,59 @@ def cmd_weld(다리길이="", 용접길이="", *_):
     print("끝부분(크레이터) 손실·허용 응력·검사는 용접 시방서와 전문가 확인. " + REF)
 
 
+# ------------------------------------------------------------------ 탱크·펌프·환기·좌굴
+def cmd_tank(지름cm="", 높이cm="", *_):
+    """tank 50 100 — 원통 탱크 용량(L)."""
+    d, h = _num(지름cm), _num(높이cm)
+    if not d or not h or d <= 0 or h <= 0:
+        return print("쓰는 법: tank 지름cm 높이cm   예: tank 50 100")
+    V = math.pi / 4 * d * d * h / 1000
+    print(f"지름 {d:g}cm × 높이 {h:g}cm 원통: 약 {V:.1f}L, 물 무게 약 {V:.0f}kg, 높이 1cm당 {math.pi / 4 * d * d / 1000:.2f}L")
+    print("벽 두께·바닥 형상(접시형 등)·여유 높이는 뺐습니다. 식품·식수용은 재질 인증 확인. " + REF)
+
+
+def cmd_fill(용량L="", 유량Lmin="", *_):
+    """fill 200 12 — 용량을 채우는 시간."""
+    V, q = _num(용량L), _num(유량Lmin)
+    if not V or not q or V <= 0 or q <= 0:
+        return print("쓰는 법: fill 용량L 유량L/분   예: fill 200 12")
+    t = V / q
+    print(f"{V:g}L ÷ {q:g}L/분 = 약 {t:.1f}분 ({t / 60:.2f}시간)")
+    print("수압이 변하면 유량도 변합니다. 넘침 방지 장치를 두세요. " + REF)
+
+
+def cmd_pump(유량Lmin="", 양정m="", 효율="0.5", *_):
+    """pump 30 10 0.5 — 펌프 유량·양정으로 필요한 동력(수동력·축동력)."""
+    q, H, e = _num(유량Lmin), _num(양정m), _num(효율)
+    if not q or not H or not e or min(q, H, e) <= 0 or e > 1:
+        return print("쓰는 법: pump 유량L/분 양정m [효율]   예: pump 30 10 0.5")
+    Pw = 1000 * 9.80665 * (q / 60000) * H
+    print(f"수동력 약 {Pw:.1f}W, 효율 {e:g}면 축동력 약 {Pw / e:.1f}W")
+    print("양정에는 높이 차 + 배관 손실(flow 참고)을 더해야 합니다. 모터는 이보다 20~30% 큰 것을 고르는 편입니다. " + REF)
+
+
+def cmd_vent(가로m="", 세로m="", 높이m="", 횟수h="6", *_):
+    """vent 5 4 2.4 6 — 방 환기 풍량(시간당 N회 기준)."""
+    a, b, h, n = _num(가로m), _num(세로m), _num(높이m), _num(횟수h)
+    if not a or not b or not h or not n or min(a, b, h, n) <= 0:
+        return print("쓰는 법: vent 가로m 세로m 높이m [시간당 횟수]   예: vent 5 4 2.4 6")
+    V = a * b * h
+    q = V * n
+    print(f"방 부피 {V:.1f}㎥ × 시간당 {n:g}회 = {q:.0f}㎥/h ({q / 60:.1f}㎥/분)")
+    print("필요 환기 횟수는 용도(주방·화장실·사무실)와 법규에 따라 다릅니다. 현행 설비 기준 확인. " + REF)
+
+
+def cmd_buckle(길이mm="", 폭mm="", 두께mm="", 탄성MPa="2500", *_):
+    """buckle 300 10 5 2500 — 눌리는 가는 기둥의 오일러 좌굴 하중(양끝 핀 지지)."""
+    L, b, t, E = _num(길이mm), _num(폭mm), _num(두께mm), _num(탄성MPa)
+    if not L or not b or not t or not E or min(L, b, t, E) <= 0:
+        return print("쓰는 법: buckle 길이mm 폭mm 두께mm [탄성MPa]   예: buckle 300 10 5 2500   (PLA 약 2500~3500)")
+    I = min(b, t) ** 3 * max(b, t) / 12
+    P = math.pi ** 2 * E * I / (L * L)
+    print(f"길이 {L:g}, 단면 {b:g}×{t:g}, E {E:g}MPa: 임계 좌굴 하중 약 {P:.0f}N (약 {P / 9.80665:.1f}kgf), 안전율 2 이상이면 {P / 2:.0f}N 이하만")
+    print("양끝이 고정이면 더 크고, 한쪽 자유면 1/4 수준입니다. 3D 프린트는 적층 방향·결함으로 더 낮을 수 있어 시험이 필요합니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2198,6 +2251,11 @@ def 자체시험():
         cmd_bearp("2000","6","4")
         cmd_sf("50","12")
         cmd_weld("6","100")
+        cmd_tank("50","100")
+        cmd_fill("200","12")
+        cmd_pump("30","10","0.5")
+        cmd_vent("5","4","2.4","6")
+        cmd_buckle("300","10","5","2500")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2327,4 +2385,9 @@ def 자체시험():
     assert '지압 응력 약 83.3MPa' in text, 'bearp이 다릅니다'
     assert '안전율 50 ÷ 12 = 4.17배' in text, 'sf이 다릅니다'
     assert '목 두께 약 4.24mm' in text, 'weld이 다릅니다'
+    assert '약 196.3L' in text, 'tank이 다릅니다'
+    assert '약 16.7분' in text, 'fill이 다릅니다'
+    assert '수동력 약 49.0W' in text, 'pump이 다릅니다'
+    assert '= 288㎥/h' in text, 'vent이 다릅니다'
+    assert '임계 좌굴 하중 약 29N' in text, 'buckle이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
