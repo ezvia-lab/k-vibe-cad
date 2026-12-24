@@ -2291,6 +2291,66 @@ def cmd_ladder(높이m="", *_):
     print("4:1 규칙은 일반 안내입니다. 현장 안전 기준·사다리 사양서를 우선하세요. " + REF)
 
 
+# ------------------------------------------------------------------ 구동·기구
+def cmd_chain(잇수1="", 잇수2="", 중심거리mm="", 피치mm="12.7", *_):
+    """chain 17 34 400 12.7 — 체인 링크 수(롤러체인 근사식)."""
+    n1, n2, c, p = _num(잇수1), _num(잇수2), _num(중심거리mm), _num(피치mm)
+    if not n1 or not n2 or not c or not p or min(n1, n2, c, p) <= 0:
+        return print("쓰는 법: chain 잇수1 잇수2 중심거리mm [피치mm]   예: chain 17 34 400 12.7")
+    L = 2 * c / p + (n1 + n2) / 2 + ((n2 - n1) / (2 * math.pi)) ** 2 * p / c
+    even = math.ceil(L / 2 - 1e-9) * 2
+    print(f"체인 길이 약 {L:.1f}링크 → 짝수 {even}링크 (피치 {p:g}mm, 체인 전체 약 {even * p:.0f}mm), 속도비 {max(n1, n2) / min(n1, n2):.2f}:1")
+    print("링크 수는 짝수로 쓰면 이음 링크가 편합니다. 실제 중심거리는 장력 조절 여유를 두세요. " + REF)
+
+
+def cmd_wheel(지름mm="", rpm="", *_):
+    """wheel 100 200 — 바퀴 지름과 회전수로 이동 속도."""
+    d, n = _num(지름mm), _num(rpm)
+    if not d or not n or d <= 0 or n <= 0:
+        return print("쓰는 법: wheel 지름mm rpm   예: wheel 100 200")
+    v = math.pi * d / 1000 * n / 60
+    print(f"지름 {d:g}mm, {n:g}rpm: {v:.3f}m/s = {v * 3.6:.2f}km/h")
+    print("미끄러짐·바퀴 변형은 반영하지 않았습니다. " + REF)
+
+
+def cmd_geartrain(*쌍):
+    """geartrain 20:60 15:45 — 기어열 총 감속비(구동:피동 잇수 쌍들)."""
+    r = 1.0
+    if not 쌍:
+        return print("쓰는 법: geartrain 구동:피동 구동:피동 …   예: geartrain 20:60 15:45")
+    for s in 쌍:
+        try:
+            a, b = (float(x) for x in str(s).split(":"))
+        except ValueError:
+            return print("쓰는 법: geartrain 20:60 15:45   (구동 잇수:피동 잇수)")
+        if a <= 0 or b <= 0:
+            return print("잇수는 0보다 커야 합니다.")
+        r *= b / a
+    print(f"총 감속비 {r:.2f}:1 (입력 {r:.2f}회전에 출력 1회전, 입력 1회전당 출력 {1 / r:.3f}회전)")
+    print("효율 손실·백래시는 반영하지 않았습니다. 3D 프린트 기어는 마모에 약합니다. " + REF)
+
+
+def cmd_crank(반지름mm="", rpm="", *_):
+    """crank 25 3000 — 크랭크 반지름으로 행정과 평균 피스톤 속도."""
+    r, n = _num(반지름mm), _num(rpm)
+    if not r or not n or r <= 0 or n <= 0:
+        return print("쓰는 법: crank 반지름mm rpm   예: crank 25 3000")
+    s = 2 * r
+    v = 2 * s / 1000 * n / 60
+    print(f"크랭크 반지름 {r:g}mm → 행정 {s:g}mm, {n:g}rpm에서 평균 속도 {v:.2f}m/s")
+    print("연결봉 각도에 따른 순간 속도는 평균과 다릅니다. " + REF)
+
+
+def cmd_motorsel(토크Nm="", rpm="", 안전율="1.5", *_):
+    """motorsel 2 1500 1.5 — 필요 토크·회전수로 모터 출력 어림."""
+    T, n, k = _num(토크Nm), _num(rpm), _num(안전율)
+    if not T or not n or not k or min(T, n, k) <= 0:
+        return print("쓰는 법: motorsel 토크N·m rpm [안전율]   예: motorsel 2 1500 1.5")
+    P = T * n * 2 * math.pi / 60
+    print(f"축 출력 {P:.0f}W, 안전율 {k:g}이면 약 {P * k:.0f}W 이상 모터를 보세요")
+    print("기동 토크·감속기 효율·듀티(연속/단속)는 별도 확인. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2453,6 +2513,11 @@ def 자체시험():
         cmd_screwn("1200","200")
         cmd_ergo("책상")
         cmd_ladder("4")
+        cmd_chain("17","34","400","12.7")
+        cmd_wheel("100","200")
+        cmd_geartrain("20:60","15:45")
+        cmd_crank("25","3000")
+        cmd_motorsel("2","1500","1.5")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2604,4 +2669,9 @@ def 자체시험():
     assert '양끝 포함 7개' in text, 'screwn이 다릅니다'
     assert '책상 높이 700~740mm' in text, 'ergo이 다릅니다'
     assert '바닥에서 벽까지 약 1.00m' in text, 'ladder이 다릅니다'
+    assert '짝수 90링크' in text, 'chain이 다릅니다'
+    assert '3.77km/h' in text, 'wheel이 다릅니다'
+    assert '총 감속비 9.00:1' in text, 'geartrain이 다릅니다'
+    assert '평균 속도 5.00m/s' in text, 'crank이 다릅니다'
+    assert '약 471W' in text, 'motorsel이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
