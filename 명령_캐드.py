@@ -2110,6 +2110,71 @@ def cmd_buckle(길이mm="", 폭mm="", 두께mm="", 탄성MPa="2500", *_):
     print("양끝이 고정이면 더 크고, 한쪽 자유면 1/4 수준입니다. 3D 프린트는 적층 방향·결함으로 더 낮을 수 있어 시험이 필요합니다. " + REF)
 
 
+# ------------------------------------------------------------------ 화면·카메라·영상
+def cmd_ppi(가로px="", 세로px="", 인치="", *_):
+    """ppi 1920 1080 24 — 해상도와 화면 대각선(인치)으로 화소 밀도·실제 가로세로."""
+    w, h, d = _num(가로px), _num(세로px), _num(인치)
+    if not w or not h or not d or min(w, h, d) <= 0:
+        return print("쓰는 법: ppi 가로px 세로px 대각선인치   예: ppi 1920 1080 24")
+    diag = math.hypot(w, h)
+    p = diag / d
+    W, H = w / diag * d * 25.4, h / diag * d * 25.4
+    print(f"{w:g}×{h:g}px, {d:g}인치: {p:.1f}ppi, 화면 실제 크기 약 {W:.0f}×{H:.0f}mm (화소 한 칸 {25.4 / p:.3f}mm)")
+    print("베젤(테두리)은 포함하지 않았습니다. " + REF)
+
+
+def cmd_aspect(가로="", 세로="", 새가로="", *_):
+    """aspect 1920 1080 1280 — 화면비와, 새 가로에 맞춘 세로."""
+    w, h = _num(가로), _num(세로)
+    if not w or not h or w <= 0 or h <= 0:
+        return print("쓰는 법: aspect 가로 세로 [새 가로]   예: aspect 1920 1080 1280")
+    g = math.gcd(int(round(w)), int(round(h)))
+    print(f"화면비 {int(round(w)) // g}:{int(round(h)) // g} (가로÷세로 = {w / h:.3f})")
+    nw = _num(새가로)
+    if nw and nw > 0:
+        print(f"가로 {nw:g}이면 세로 {nw * h / w:.1f} (비율 유지)")
+    print("정수가 아닌 값은 가장 가까운 정수로 보고 계산했습니다. " + REF)
+
+
+def cmd_fov(센서폭mm="", 초점거리mm="", *_):
+    """fov 36 50 — 센서 폭과 초점거리로 화각."""
+    s, f = _num(센서폭mm), _num(초점거리mm)
+    if not s or not f or s <= 0 or f <= 0:
+        return print("쓰는 법: fov 센서폭mm 초점거리mm   예: fov 36 50   (풀프레임 가로 36mm)")
+    a = 2 * math.degrees(math.atan(s / (2 * f)))
+    print(f"센서 {s:g}mm, 초점거리 {f:g}mm: 화각 약 {a:.1f}°")
+    print("센서의 가로·세로·대각선에 따라 값이 다릅니다(가로폭을 넣으면 가로 화각). " + REF)
+
+
+def cmd_throw(거리m="", 투사비="1.5", *_):
+    """throw 3 1.5 — 프로젝터 거리와 투사비로 화면 폭, 또는 원하는 폭(w뒤에 숫자)에 필요한 거리."""
+    s = str(거리m)
+    r = _num(투사비)
+    if not r or r <= 0:
+        return print("쓰는 법: throw 거리m [투사비]   예: throw 3 1.5   (원하는 폭으로 거리 구하기: throw w2 1.5)")
+    if s.lower().startswith("w"):
+        w = _num(s[1:])
+        if not w or w <= 0:
+            return print("예: throw w2 1.5  (화면 폭 2m)")
+        print(f"화면 폭 {w:g}m를 만들려면 투사 거리 약 {w * r:.2f}m (투사비 {r:g})")
+    else:
+        d = _num(s)
+        if not d or d <= 0:
+            return print("쓰는 법: throw 거리m [투사비]   예: throw 3 1.5")
+        print(f"거리 {d:g}m, 투사비 {r:g}: 화면 폭 약 {d / r:.2f}m (16:9면 높이 {d / r * 9 / 16:.2f}m, 대각선 {d / r * math.hypot(16, 9) / 16 / 0.0254:.0f}인치)")
+    print("투사비는 제품 사양서 값을 쓰세요. 줌 제품은 범위가 있습니다. " + REF)
+
+
+def cmd_frames(초="", fps="30", *_):
+    """frames 90 30 — 길이(초)와 fps로 프레임 수, 또는 프레임 수로 길이."""
+    t, f = _num(초), _num(fps)
+    if not t or not f or t <= 0 or f <= 0:
+        return print("쓰는 법: frames 초 fps   예: frames 90 30")
+    n = t * f
+    print(f"{t:g}초 × {f:g}fps = {n:.0f}프레임, 프레임 간격 {1000 / f:.1f}ms")
+    print("가변 프레임·드롭프레임(29.97) 영상은 실제와 조금 다를 수 있습니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2256,6 +2321,12 @@ def 자체시험():
         cmd_pump("30","10","0.5")
         cmd_vent("5","4","2.4","6")
         cmd_buckle("300","10","5","2500")
+        cmd_ppi("1920","1080","24")
+        cmd_aspect("1920","1080","1280")
+        cmd_fov("36","50")
+        cmd_throw("3","1.5")
+        cmd_throw("w2","1.5")
+        cmd_frames("90","30")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2390,4 +2461,11 @@ def 자체시험():
     assert '수동력 약 49.0W' in text, 'pump이 다릅니다'
     assert '= 288㎥/h' in text, 'vent이 다릅니다'
     assert '임계 좌굴 하중 약 29N' in text, 'buckle이 다릅니다'
+    assert '91.8ppi' in text, 'ppi이 다릅니다'
+    assert '화면비 16:9' in text, 'aspect이 다릅니다'
+    assert '세로 720.0' in text, 'aspect2이 다릅니다'
+    assert '화각 약 39.6°' in text, 'fov이 다릅니다'
+    assert '화면 폭 약 2.00m' in text, 'throw이 다릅니다'
+    assert '투사 거리 약 3.00m' in text, 'throw2이 다릅니다'
+    assert '= 2700프레임' in text, 'frames이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
