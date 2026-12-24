@@ -2228,6 +2228,69 @@ def cmd_insul(두께mm="", 열전도율="0.035", *_):
     print("벽 전체 U값은 다른 층·표면 열저항을 합해야 합니다(heatloss 참고). 단열 기준은 현행 건축물 에너지 기준 확인. " + REF)
 
 
+# ------------------------------------------------------------------ 가구·목공 현장
+def cmd_jae(가로mm="", 세로mm="", 길이mm="", *_):
+    """jae 100 100 3600 — 목재 부피를 ㎥와 재(才)로."""
+    a, b, c = _num(가로mm), _num(세로mm), _num(길이mm)
+    if not a or not b or not c or min(a, b, c) <= 0:
+        return print("쓰는 법: jae 가로mm 세로mm 길이mm   예: jae 100 100 3600")
+    v = a * b * c / 1e9
+    jae = v / 0.003339
+    print(f"{a:g}×{b:g}×{c:g}mm = {v:.4f}㎥ = 약 {jae:.1f}재 (1재 = 1치×1치×12자 ≈ 0.003339㎥)")
+    print("가격은 어림하지 않습니다. 실제 거래 치수(대패 전·후)는 업체에 확인하세요. " + REF)
+
+
+def cmd_shelf(전체높이mm="", 판개수="", 판두께mm="", *_):
+    """shelf 1800 5 18 — 윗판·밑판 포함 판 개수로 칸 높이."""
+    H, n, t = _num(전체높이mm), _num(판개수), _num(판두께mm)
+    if not H or not n or not t or n < 2 or min(H, t) <= 0:
+        return print("쓰는 법: shelf 전체높이mm 판개수(윗·밑판 포함, 2 이상) 판두께mm   예: shelf 1800 5 18")
+    n = int(n)
+    gap = (H - n * t) / (n - 1)
+    if gap <= 0:
+        return print("판이 너무 많거나 두꺼워 칸이 나오지 않습니다.")
+    print(f"판 {n}장 × {t:g}mm, 전체 {H:g}mm: 칸 {n - 1}개, 칸 안 높이 {gap:.1f}mm씩")
+    print("책 칸은 보통 250~350mm, 선반 가운데 처짐은 span과 재료를 확인하세요(beam). " + REF)
+
+
+def cmd_screwn(길이mm="", 간격mm="", *_):
+    """screwn 1200 200 — 한 줄에 박는 나사·못 개수(양끝 포함)."""
+    L, s = _num(길이mm), _num(간격mm)
+    if not L or not s or L <= 0 or s <= 0:
+        return print("쓰는 법: screwn 길이mm 간격mm   예: screwn 1200 200")
+    n = int(L // s) + 1
+    rest = L - (n - 1) * s
+    print(f"길이 {L:g}mm에 간격 {s:g}mm: 양끝 포함 {n}개 (남는 길이 {rest:g}mm)")
+    print("남는 길이가 크면 간격을 조금 줄여 균등 배치하세요(균등이면 간격 " + f"{L / (n - 1) if n > 1 else 0:.1f}mm). " + REF)
+
+
+def cmd_ergo(대상="", *_):
+    """ergo 책상 — 가구·인체 흔한 치수 범위."""
+    t = {
+        "의자": "의자 좌면 높이 400~450mm, 좌면 깊이 380~450mm, 등받이 높이 300~500mm",
+        "책상": "책상 높이 700~740mm, 깊이 600~750mm, 무릎 공간 높이 600mm 이상",
+        "싱크": "싱크대 상판 높이 850~900mm(키에 따라), 깊이 600mm 안팎",
+        "문": "문 통과 높이 2100mm 안팎, 폭 800~900mm(휠체어 유효 폭 800mm 이상)",
+        "난간": "난간 높이 900~1200mm(장소·법규별), 살 간격 100mm 이하",
+        "계단": "계단 챌판 150~180mm, 디딤판 260~300mm(법규별 현행 확인)",
+    }
+    if 대상 not in t:
+        return print("쓰는 법: ergo 의자|책상|싱크|문|난간|계단")
+    print(t[대상])
+    print("흔한 값 범위입니다. 용도·사용자·법규에 맞춰 현행 기준을 확인하세요. " + REF)
+
+
+def cmd_ladder(높이m="", *_):
+    """ladder 4 — 사다리를 벽에 기댈 때 바닥 이격(4:1 안내)."""
+    h = _num(높이m)
+    if not h or h <= 0:
+        return print("쓰는 법: ladder 기대는 높이m   예: ladder 4")
+    d = h / 4
+    ang = math.degrees(math.atan2(h, d))
+    print(f"벽에 기대는 높이 {h:g}m: 바닥에서 벽까지 약 {d:.2f}m 띄우기 (각도 약 {ang:.1f}°, 사다리 길이 약 {math.hypot(h, d):.2f}m 이상 + 위로 약 1m 여유)")
+    print("4:1 규칙은 일반 안내입니다. 현장 안전 기준·사다리 사양서를 우선하세요. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2385,6 +2448,11 @@ def 자체시험():
         cmd_footing("20","0.6","0.4")
         cmd_slab("150")
         cmd_insul("100","0.035")
+        cmd_jae("100","100","3600")
+        cmd_shelf("1800","5","18")
+        cmd_screwn("1200","200")
+        cmd_ergo("책상")
+        cmd_ladder("4")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2531,4 +2599,9 @@ def 자체시험():
     assert '콘크리트 4.80㎥ (할증 5% 포함 5.04㎥)' in text, 'footing이 다릅니다'
     assert '자중 약 3.60kN/㎡' in text, 'slab이 다릅니다'
     assert 'R 2.86㎡K/W' in text, 'insul이 다릅니다'
+    assert '약 10.8재' in text, 'jae이 다릅니다'
+    assert '칸 안 높이 427.5mm' in text, 'shelf이 다릅니다'
+    assert '양끝 포함 7개' in text, 'screwn이 다릅니다'
+    assert '책상 높이 700~740mm' in text, 'ergo이 다릅니다'
+    assert '바닥에서 벽까지 약 1.00m' in text, 'ladder이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
