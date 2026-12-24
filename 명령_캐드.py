@@ -1318,6 +1318,67 @@ def cmd_stepsmm(스텝수="", 마이크로스텝="", 값1="", 값2="", *_):
     print("펌웨어에 넣는 값입니다. 기어 감속(익스트루더 등)이 있으면 기어비를 곱하세요. " + REF)
 
 
+# ------------------------------------------------------------------ 건축 마감·전자 기초
+def cmd_ramp(높이mm="", 구배="12", *_):
+    """ramp 600 12 — 높이차(mm)와 구배(1:N)로 경사로 길이."""
+    h, n = _num(높이mm), _num(구배)
+    if not h or not n or h <= 0 or n <= 0:
+        return print("쓰는 법: ramp 높이차mm [구배 N(1:N)]   예: ramp 600 12")
+    L = h * n
+    print(f"높이차 {h:g}mm, 구배 1:{n:g}: 경사로 수평 길이 {L:.0f}mm ({L / 1000:.2f}m), 각도 {math.degrees(math.atan(1 / n)):.1f}°")
+    print("접근로 경사로는 흔히 1:12 이하를 기준으로 하나, 용도·길이·참(쉼터) 조건은 현행 편의시설 기준 확인. " + REF)
+
+
+def cmd_baluster(길이m="", 틈mm="100", 살두께mm="20", *_):
+    """baluster 3 100 20 — 난간 길이·허용 틈·살 두께로 세로 살 개수와 실제 틈."""
+    L, g, t = _num(길이m), _num(틈mm), _num(살두께mm)
+    if not L or not g or not t or min(L, g, t) <= 0:
+        return print("쓰는 법: baluster 난간길이m [최대 틈mm] [살 두께mm]   예: baluster 3 100 20")
+    n = math.ceil((L * 1000 - g) / (t + g))
+    real = (L * 1000 - n * t) / (n + 1)
+    print(f"난간 {L:g}m: 세로 살 {n}개, 실제 틈 약 {real:.1f}mm (최대 {g:g}mm 이하)")
+    print("틈 한도(어린이 추락 방지로 흔히 10cm 이하)와 난간 높이는 현행 건축 기준 확인. 기둥 자리 수는 별도입니다. " + REF)
+
+
+def cmd_stud(벽길이m="", 간격mm="450", *_):
+    """stud 4 450 — 벽 길이와 간격으로 경량 스터드(기둥) 개수."""
+    L, g = _num(벽길이m), _num(간격mm)
+    if not L or not g or L <= 0 or g <= 0:
+        return print("쓰는 법: stud 벽길이m [간격mm]   예: stud 4 450   (간격 450·600이 흔함)")
+    n = math.ceil(L * 1000 / g) + 1
+    print(f"벽 {L:g}m, 간격 {g:g}mm: 스터드 약 {n}개 (양 끝 포함). 개구부·모서리 보강은 별도로 더하세요.")
+    print("규격·간격은 벽 종류(방화·차음)에 따라 다릅니다. 제품 시공 기준 확인. " + REF)
+
+
+def cmd_drywall(면적="", 가로mm="900", 세로mm="1800", *_):
+    """drywall 20 — 석고보드 장수(기본 900×1800, 로스 10%)."""
+    A, w, h = _num(면적), _num(가로mm), _num(세로mm)
+    if not A or not w or not h or min(A, w, h) <= 0:
+        return print("쓰는 법: drywall 면적㎡ [가로mm 세로mm]   예: drywall 20   (기본 900×1800)")
+    a = w * h / 1e6
+    print(f"{A:g}㎡ ÷ {a:.2f}㎡ = 약 {math.ceil(A / a)}장, 로스 10% 더하면 {math.ceil(A * 1.1 / a)}장 ({w:g}×{h:g}mm)")
+    print("양면·이중 시공이면 면적을 겹수만큼 곱하세요. 나사·퍼티·테이프는 별도입니다. " + REF)
+
+
+def cmd_ohm(전압V="", 전류A="", *_):
+    """ohm 12 2 — 전압(V)과 전류(A)로 저항(Ω)과 전력(W)."""
+    V, I = _num(전압V), _num(전류A)
+    if not V or not I or V <= 0 or I <= 0:
+        return print("쓰는 법: ohm 전압V 전류A   예: ohm 12 2")
+    print(f"{V:g}V, {I:g}A: 저항 {V / I:.2f}Ω, 전력 {V * I:.2f}W")
+    print("발열이 있는 부품은 전력의 2배 안팎 여유 정격을 고르는 경우가 많습니다. " + REF)
+
+
+def cmd_rc(저항ohm="", 용량uF="", *_):
+    """rc 10000 100 — 저항(Ω)·용량(µF)으로 RC 시정수."""
+    R, C = _num(저항ohm), _num(용량uF)
+    if not R or not C or R <= 0 or C <= 0:
+        return print("쓰는 법: rc 저항Ω 용량µF   예: rc 10000 100")
+    tau = R * C * 1e-6
+    print(f"시정수 {tau:.3g}초, 충전·방전이 거의 끝나는 데(약 5배) {5 * tau:.3g}초")
+    print("실제 커패시터는 오차(±20%도 흔함)와 누설이 있습니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1391,6 +1452,12 @@ def 자체시험():
         cmd_flowrate("0.4", "0.2", "150")
         cmd_stepsmm("200", "16", "20", "2")
         cmd_stepsmm("200", "16", "8")
+        cmd_ramp("600", "12")
+        cmd_baluster("3", "100", "20")
+        cmd_stud("4", "450")
+        cmd_drywall("20")
+        cmd_ohm("12", "2")
+        cmd_rc("10000", "100")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1449,6 +1516,12 @@ def 자체시험():
     assert "100m ≈ 무게 약 298g" in text, "filament가 다릅니다"
     assert "= 12.0 mm³/s" in text, "flowrate가 다릅니다"
     assert "80.00 스텝/mm" in text and "400.00 스텝/mm" in text, "stepsmm이 다릅니다"
+    assert "수평 길이 7200mm" in text, "ramp가 다릅니다"
+    assert "세로 살 25개" in text, "baluster가 다릅니다"
+    assert "스터드 약 10개" in text, "stud가 다릅니다"
+    assert "약 13장, 로스 10% 더하면 14장" in text, "drywall이 다릅니다"
+    assert "저항 6.00Ω, 전력 24.00W" in text, "ohm이 다릅니다"
+    assert "시정수 1초" in text, "rc가 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
