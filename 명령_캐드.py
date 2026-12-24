@@ -642,6 +642,172 @@ def cmd_polyarea(*점):
     print("m 좌표면 ㎡, 평으로는 unit 명령(`unit 값 ㎡`)을 쓰세요. 선이 서로 꼬이면 값이 틀립니다. " + REF)
 
 
+# ------------------------------------------------------------------ gentol
+_GT = [(3, "f", .05, "m", .1, "c", .2), (6, "f", .05, "m", .1, "c", .3), (30, "f", .1, "m", .2, "c", .5),
+       (120, "f", .15, "m", .3, "c", .8), (400, "f", .2, "m", .5, "c", 1.2), (1000, "f", .3, "m", .8, "c", 2.0),
+       (2000, "f", .5, "m", 1.2, "c", 3.0), (4000, None, None, "m", 2.0, "c", 4.0)]
+
+
+def cmd_gentol(치수="", 등급="m", *_):
+    """gentol 치수 [f|m|c] — 공차 표시 없는 치수의 일반공차(ISO 2768-1 계열) 어림."""
+    v = _num(치수)
+    g = 등급.lower()
+    if v is None or g not in ("f", "m", "c") or not 0.5 <= v <= 4000:
+        return print("쓰는 법: gentol 치수 [f|m|c]   예: gentol 50 m   (길이 치수 0.5~4000mm, f=정밀 m=보통 c=거친)")
+    for row in _GT:
+        if v <= row[0]:
+            t = row[{"f": 2, "m": 4, "c": 6}[g]]
+            break
+    if t is None:
+        return print("이 구간에는 정밀(f) 등급 값이 없습니다. m 또는 c를 쓰세요.")
+    print(f"{v:g}mm, 일반공차 {g}급: ±{t:g}mm → {v - t:.3f} ~ {v + t:.3f}")
+    print("KS B ISO 2768-1 계열의 길이 치수 표 값입니다(각도·모따기 값은 따로). 3D 출력은 ±0.2~0.3mm 맞추기도 어려울 수 있어 도면정보의 '공차'에 실제로 쓸 값을 적으세요. 현행 KS 원문 확인 필요. " + REF)
+
+
+# ------------------------------------------------------------------ paper
+def cmd_paper(*값):
+    """paper 가로 세로 높이 — 3면도가 들어가는 가장 작은 용지와 척도(제도 양식 계산과 같음)."""
+    try:
+        v = [float(x) for x in 값]
+        assert len(v) == 3 and min(v) > 0
+    except (ValueError, AssertionError):
+        return print("쓰는 법: paper 가로 세로 높이 (mm)   예: paper 200 120 80")
+    from 명령_양식 import choose
+    paper, pw, ph, n, d = choose(tuple(v))
+    print(f"전체 {v[0]:g}×{v[1]:g}×{v[2]:g}mm → {paper} 가로({pw}×{ph}mm), 척도 {n}:{d}")
+    print("도면_KS.svg가 같은 기준으로 용지·척도를 고릅니다. 바꾸려면 model.py의 도면정보에 '용지'·'척도'를 적으세요. 일반적인 양식이며 현행 KS A 0106(제도 용지)·KS A 0005(척도) 원문 확인 필요. " + REF)
+
+
+# ------------------------------------------------------------------ tri
+def cmd_tri(*값):
+    """tri a b c — 세 변으로 삼각형의 각도, tri a b 각° — 두 변과 사이각으로 나머지."""
+    try:
+        if len(값) == 3 and 값[2].endswith(("°", "도")):
+            a, b = float(값[0]), float(값[1])
+            C = math.radians(float(값[2][:-1]))
+            c = math.sqrt(a * a + b * b - 2 * a * b * math.cos(C))
+        else:
+            a, b, c = (float(x) for x in 값)
+        assert len(값) == 3 and min(a, b, c) > 0 and a + b > c and a + c > b and b + c > a
+    except (ValueError, AssertionError):
+        return print("쓰는 법: tri 3 4 5 (세 변)  또는  tri 3 4 90° (두 변과 그 사이각)   — 삼각형이 만들어지는 길이여야 합니다")
+    A = math.degrees(math.acos((b * b + c * c - a * a) / (2 * b * c)))
+    B = math.degrees(math.acos((a * a + c * c - b * b) / (2 * a * c)))
+    C2 = 180 - A - B
+    s = (a + b + c) / 2
+    area = math.sqrt(s * (s - a) * (s - b) * (s - c))
+    print(f"변 {a:.3f}, {b:.3f}, {c:.3f} / 각 {A:.2f}°, {B:.2f}°, {C2:.2f}° (각 A는 변 a의 맞은편)")
+    print(f"넓이 {area:.3f}, 둘레 {2 * s:.3f}")
+    print(REF)
+
+
+# ------------------------------------------------------------------ circ3
+def cmd_circ3(*점):
+    """circ3 x,y x,y x,y — 세 점을 지나는 원의 중심·반지름."""
+    try:
+        (x1, y1), (x2, y2), (x3, y3) = [tuple(float(t) for t in p.split(",")) for p in 점]
+    except ValueError:
+        return print("쓰는 법: circ3 x,y x,y x,y   예: circ3 0,0 10,0 0,10")
+    d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
+    if abs(d) < 1e-12:
+        return print("세 점이 한 줄 위에 있어 원이 없습니다.")
+    ux = ((x1 ** 2 + y1 ** 2) * (y2 - y3) + (x2 ** 2 + y2 ** 2) * (y3 - y1) + (x3 ** 2 + y3 ** 2) * (y1 - y2)) / d
+    uy = ((x1 ** 2 + y1 ** 2) * (x3 - x2) + (x2 ** 2 + y2 ** 2) * (x1 - x3) + (x3 ** 2 + y3 ** 2) * (x2 - x1)) / d
+    r = math.hypot(x1 - ux, y1 - uy)
+    print(f"중심 ({ux:.3f}, {uy:.3f}), 반지름 {r:.3f}, 지름 {2 * r:.3f}")
+    print("측정한 점으로 호의 반지름을 알아낼 때 쓰세요. " + REF)
+
+
+# ------------------------------------------------------------------ snap
+_STRAIN = {"PLA": 2.0, "PETG": 4.0, "ABS": 2.5, "ASA": 2.5, "나일론": 5.0, "TPU": 20.0}
+
+
+def cmd_snap(길이="", 두께="", 변위="", 재료="PETG", *_):
+    """snap 길이 두께 변위 [재료] — 걸쇠(스냅핏) 팔을 휘게 할 때 변형률 점검."""
+    L, t, y = _num(길이), _num(두께), _num(변위)
+    if None in (L, t, y) or min(L, t, y) <= 0 or 재료.upper() not in {k.upper() for k in _STRAIN}:
+        return print("쓰는 법: snap 팔길이 팔두께 휘는거리 [PLA|PETG|ABS|ASA|나일론|TPU]   예: snap 12 1.6 1.0 PETG (mm)")
+    key = next(k for k in _STRAIN if k.upper() == 재료.upper())
+    eps = 1.5 * t * y / L ** 2 * 100
+    lim = _STRAIN[key]
+    ok = eps <= lim
+    print(f"한쪽이 고정된 직사각 팔: 변형률 ε = 1.5·두께·변위/길이² = {eps:.2f}%  ({key} 어림 한계 {lim:g}%)")
+    print("→ " + ("한계 안입니다. 그래도 반복해서 끼우면 피로로 부러질 수 있어 시험 출력이 필요합니다." if ok else
+                  f"한계를 넘습니다. 팔을 길게(현재의 {math.sqrt(eps / lim):.2f}배 이상) 하거나 얇게, 변위를 줄이세요."))
+    print("적층 방향에 수직으로 휘면 층 사이가 갈라지기 쉬우니 출력 방향도 고려하세요. 한계값은 흔한 어림이며 프린터·온도마다 다릅니다. " + REF)
+
+
+# ------------------------------------------------------------------ clearance
+def cmd_clearance(*_):
+    """clearance — 3D 프린트(FDM) 끼움 틈 어림표."""
+    print("3D 프린트(FDM, 0.4mm 노즐) 한쪽 면 기준 끼움 틈 어림 (구멍을 키우거나 축을 줄임)")
+    for k, v, d in (("움직이는 헐거운 끼움", "0.4~0.5", "손으로 돌리거나 미끄러지는 부품"),
+                    ("미끄럼 끼움(기본)", "0.3", "이 도구의 기본값, 뚜껑·서랍"),
+                    ("꼭 맞는 끼움", "0.15~0.2", "빼려면 힘이 드는 정도, 시험 조각 필수"),
+                    ("눌러 끼우는 압입", "0.05~0.1", "플라스틱이 늘어나 조여짐, 반복 조립 불가"),
+                    ("볼트가 지나가는 구멍", "+0.2~0.3(지름)", "작은 구멍은 출력 때 더 줄어듦: bolt 명령 참고"),
+                    ("수평 구멍 지름 보정", "+0.1~0.3(지름)", "작은 구멍일수록 많이 줄어듦")):
+        print(f"- {k}: {v}mm — {d}")
+    print("프린터·재료·온도마다 다르니 `TEST`로 시험 조각을 먼저 뽑아 맞추세요. " + REF)
+
+
+# ------------------------------------------------------------------ beam
+_E = {"PLA": 3500, "PETG": 2100, "ABS": 2200, "나일론": 1700, "알루미늄": 69000, "강철": 200000, "스테인리스": 193000, "소나무": 9000, "합판": 7000, "아크릴": 3000}  # MPa 어림
+
+
+def cmd_beam(받침="", 길이="", 폭="", 높이="", 하중N="", 재료="PLA", *_):
+    """beam 한쪽|양쪽 길이 폭 높이 하중N [재료] — 직사각 단면 보에 끝(가운데) 점하중이 걸릴 때 처짐·응력."""
+    L, b, h, P = _num(길이), _num(폭), _num(높이), _num(하중N)
+    키 = next((k for k in _E if k.upper() == 재료.upper()), None)
+    if 받침 not in ("한쪽", "양쪽") or None in (L, b, h, P) or min(L, b, h) <= 0 or 키 is None:
+        return print("쓰는 법: beam 한쪽|양쪽 길이 폭 높이 하중N [재료]   예: beam 한쪽 100 20 3 5 PLA   (mm, 하중은 N: 1kg≈9.8N)\n  한쪽=한 끝만 고정, 끝에 하중 / 양쪽=양 끝을 받치고 가운데에 하중. 재료: " + " ".join(_E))
+    E = _E[키]
+    I = b * h ** 3 / 12
+    if 받침 == "한쪽":
+        d, M = P * L ** 3 / (3 * E * I), P * L
+    else:
+        d, M = P * L ** 3 / (48 * E * I), P * L / 4
+    sig = M * (h / 2) / I
+    print(f"{받침} 받침, {L:g}×{b:g}×{h:g}mm {키}(E={E} MPa 어림), 하중 {P:g}N ≈ {P / 9.81 * 1000:.0f}g")
+    print(f"- 처짐 약 {d:.2f}mm (길이의 1/{L / d:.0f})" if d > 0 else "- 처짐 거의 없음")
+    print(f"- 가장 큰 휨 응력 약 {sig:.1f} MPa")
+    print("3D 출력물은 층 방향·채움에 따라 강도가 절반 이하일 수 있고 오래 걸어 두면 늘어집니다. 안전 여유 계산은 ARM·calc 명령도 보세요. " + REF)
+
+
+# ------------------------------------------------------------------ thread
+_PITCH = {"M2": (0.4, None), "M2.5": (0.45, None), "M3": (0.5, 0.35), "M4": (0.7, 0.5), "M5": (0.8, 0.5), "M6": (1.0, 0.75),
+          "M8": (1.25, 1.0), "M10": (1.5, 1.25), "M12": (1.75, 1.5), "M16": (2.0, 1.5)}
+
+
+def cmd_thread(나사="", *_):
+    """thread M8 — 미터 나사의 피치(보통·가는), 작은지름 어림."""
+    k = 나사.upper()
+    if k not in _PITCH:
+        return print("쓰는 법: thread 나사   예: thread M8   (" + " ".join(_PITCH) + ")")
+    d = float(k[1:])
+    c, f = _PITCH[k]
+    print(f"{k}: 보통나사 피치 {c}mm" + (f", 가는나사 피치 {f}mm" if f else "") + f" (호칭 {k}x{c})")
+    print(f"- 암나사 밑구멍(탭 지름) 약 {d - c:.2f}mm, 나사산 높이 약 {0.6134 * c:.2f}mm")
+    print("3D 출력으로 직접 낸 나사는 피치 1.0 이상(M6↑)이 비교적 잘 됩니다. 작은 나사는 열삽입 너트를 권합니다(bolt 명령). 값은 ISO 261 계열의 흔한 표를 따른 것이며 KS B 0201 원문 확인 필요. " + REF)
+
+
+# ------------------------------------------------------------------ volume
+def cmd_volume(종류="", *값):
+    """volume 원통 지름 높이 | 상자 가로 세로 높이 | 구 지름 — 용량(리터)과 겉넓이."""
+    try:
+        v = [float(x) for x in 값]
+    except ValueError:
+        v = []
+    f = {"원통": (2, lambda d, h: (math.pi * d * d / 4 * h, math.pi * d * h + math.pi * d * d / 2)),
+         "상자": (3, lambda a, b, c: (a * b * c, 2 * (a * b + b * c + a * c))),
+         "구": (1, lambda d: (math.pi * d ** 3 / 6, math.pi * d * d))}
+    if 종류 not in f or len(v) != f[종류][0] or min(v, default=0) <= 0:
+        return print("쓰는 법: volume 원통 지름 높이 / volume 상자 가로 세로 높이 / volume 구 지름   (mm)\n  예: volume 원통 100 200")
+    vol, area = f[종류][1](*v)
+    print(f"{종류} {' × '.join(f'{x:g}' for x in v)}mm: 부피 {vol / 1000:.2f} cm³ = {vol / 1e6:.3f} L, 겉넓이 {area / 100:.1f} cm²")
+    print("속이 빈 통이면 안쪽 치수로 넣으세요(벽 두께만큼 줄어듭니다). " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -665,6 +831,15 @@ def 자체시험():
         cmd_spring("1", "10", "8")
         cmd_torque("M6")
         cmd_polyarea("0,0", "10,0", "10,5", "0,5")
+        cmd_gentol("50", "m")
+        cmd_paper("200", "120", "80")
+        cmd_tri("3", "4", "5")
+        cmd_circ3("0,0", "10,0", "0,10")
+        cmd_snap("12", "1.6", "1.0", "PETG")
+        cmd_clearance()
+        cmd_beam("한쪽", "100", "20", "3", "5", "PLA")
+        cmd_thread("M8")
+        cmd_volume("원통", "100", "200")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -679,5 +854,12 @@ def 자체시험():
     assert "I = 208.3" in text, "inertia 사각이 다릅니다"
     assert "4.76°" in text, "slope가 다릅니다"
     assert "넓이 50," in text, "polyarea가 다릅니다"
+    assert "±0.3mm" in text, "gentol이 다릅니다"
+    assert "각 36.87°" in text, "tri가 다릅니다"
+    assert "처짐 약 10.58mm" in text, "beam 처짐이 다릅니다: " + text
+    assert "보통나사 피치 1.25mm" in text, "thread가 다릅니다"
+    assert "= 1.571 L" in text, "volume이 다릅니다"
+    assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
+    assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
     print("캐드 계산 명령 시험: 통과")

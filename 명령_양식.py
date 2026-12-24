@@ -146,6 +146,17 @@ def sheet(shape, views, title, name, scale_n, scale_d, paper, pw, ph, 재질="PL
     if groups:
         text = ", ".join(f"{n}-Ø{_수(d)} " + ("관통" if th else f"깊이 {_수(dp)}") for (d, th, dp), n in groups.items())
         lines.append(f"      4. 구멍: {text}")
+    extra = 정보.get("주서")
+    if isinstance(extra, (list, tuple)):
+        for k, t in enumerate(extra, start=len(lines) + 2):
+            lines.append(f"      {k}. {t}")
+    lines = lines[:7]
+    거칠기 = 정보.get("거칠기")
+    if 거칠기:  # 윤곽선 오른쪽 위: "나머지 면" 표면 거칠기 기호(√)
+        sx, sy = right - 48, top + 9
+        texts.append(f'<text x="{sx - 14}" y="{sy - 0.5}" font-size="3" fill="{INK}">나머지</text>')
+        parts.append(f'<path d="M{sx} {sy - 3}l1.8 3l3.6 -7.5h14" stroke="{INK}" stroke-width="0.35" fill="none"/>')
+        texts.append(f'<text x="{sx + 8}" y="{sy - 8.6}" font-size="3" fill="{INK}">{html.escape(str(거칠기))}</text>')
     for i, t in enumerate(lines):
         texts.append(f'<text x="{left + 3}" y="{by0 + 4 + i * 4.6:.2f}" font-size="3" fill="{INK}">{html.escape(t)}</text>')
     # 개정란(표제란 바로 위)
