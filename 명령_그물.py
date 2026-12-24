@@ -279,3 +279,347 @@ def _겹친방향(TV, q, n):
     m = 법선(TV)
     거 = np.abs(np.einsum("ij,ij->i", TV[:, 0] - q, m)) + (1 - np.abs(m @ n)) * 10
     return bool(m[거.argmin()] @ n > 0)
+
+
+# ───────── 받은 모양(STL·OBJ·GLB) 고치기: 아래 일들을 덧붙인일 목록 순서대로 되풀이한다 ─────────
+면축 = {"위": ((0, 0, 1), (0, 1, 0)), "아래": ((0, 0, -1), (0, 1, 0)), "앞": ((0, -1, 0), (0, 0, 1)),
+      "뒤": ((0, 1, 0), (0, 0, 1)), "왼쪽": ((-1, 0, 0), (0, 0, 1)), "오른쪽": ((1, 0, 0), (0, 0, 1))}
+글자크기들 = (40, 32, 26, 21, 17, 14, 12, 10, 8.5, 7, 6, 5)
+
+
+def _틀(면):
+    """면을 바깥에서 볼 때의 오른쪽·위쪽·바깥쪽 방향."""
+    d, 위 = (np.array(x, float) for x in 면축[면])
+    return np.cross(위, d), 위, d
+
+
+def 용접(V):
+    """아주 가까운 점을 한 점으로 모으고 납작해진 삼각형을 버린다."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    P, T = np.unique(np.round(np.asarray(V, float).reshape(-1, 3), 7), axis=0, return_inverse=True)
+    T = T.reshape(-1, 3)
+    짝 = cKDTree(P).query_pairs(2e-5, output_type="ndarray")
+    if len(짝):
+        표 = connected_components(coo_matrix((np.ones(len(짝)), (짝[:, 0], 짝[:, 1])), shape=(len(P),) * 2), directed=False)[1]
+        T = np.unique(표, return_index=True)[1][표][T]
+    return P[T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 2] != T[:, 0])]]
+
+
+def 격자쏘기(V, u, v, d, us, vs):
+    """us×vs 격자의 모든 점에서 d 방향으로 쏜다 → (칸번호, 높이, 삼각형 번호, 부호). 부호 +는 d 쪽을 보는 면."""
+    U, W, H = V @ u, V @ v, V @ d
+    i0, i1 = np.searchsorted(us, U.min(1)), np.searchsorted(us, U.max(1), side="right")
+    j0, j1 = np.searchsorted(vs, W.min(1)), np.searchsorted(vs, W.max(1), side="right")
+    폭j = j1 - j0
+    n = (i1 - i0) * 폭j
+    t = np.repeat(np.arange(len(V)), n)
+    k = np.arange(len(t)) - np.repeat(np.cumsum(n) - n, n)
+    i, j = i0[t] + k // np.maximum(폭j[t], 1), j0[t] + k % np.maximum(폭j[t], 1)
+    x, y = us[i] - U[t, 0], vs[j] - W[t, 0]
+    ax, ay = (U[:, 1] - U[:, 0])[t], (W[:, 1] - W[:, 0])[t]
+    bx, by = (U[:, 2] - U[:, 0])[t], (W[:, 2] - W[:, 0])[t]
+    det = ax * by - ay * bx
+    with np.errstate(divide="ignore", invalid="ignore"):
+        a, b = (x * by - y * bx) / det, (ax * y - ay * x) / det
+    안 = (det != 0) & (a >= 0) & (b >= 0) & (a + b <= 1)
+    t, a, b = t[안], a[안], b[안]
+    높이 = H[t, 0] + a * (H[t, 1] - H[t, 0]) + b * (H[t, 2] - H[t, 0])
+    return i[안] * len(vs) + j[안], 높이, t, np.sign(det[안])
+
+
+def _높이판(V, 면, 칸=300):
+    """면 쪽에서 내려다본 높이판과 그 자리 살 두께. 닿는 데가 없으면 높이가 -inf."""
+    u, v, d = _틀(면)
+    낮, 높 = np.array([(V @ u).min(), (V @ v).min()]), np.array([(V @ u).max(), (V @ v).max()])
+    s = max(0.25, (높 - 낮).max() / 칸)
+    us, vs = (np.arange(낮[k] + s * 0.4937, 높[k], s) for k in (0, 1))
+    칸들, h, _, 부호 = 격자쏘기(V, u, v, d, us, vs)
+    위 = np.full(len(us) * len(vs), -np.inf)
+    밑 = 위.copy()
+    np.maximum.at(위, 칸들[부호 > 0], h[부호 > 0])
+    np.maximum.at(밑, 칸들[부호 < 0], h[부호 < 0])
+    모양 = (len(us), len(vs))
+    두께 = np.where(np.isfinite(위) & np.isfinite(밑), 위 - 밑, 0)
+    return us, vs, 위.reshape(모양), 두께.reshape(모양), s, (낮 + 높) / 2
+
+
+def _글자틀(문구):
+    """글자 높이 10mm·두께 1mm인 닫힌 글자 덩어리 (점, 면들)."""
+    from build123d import Align, Text, extrude
+
+    from 도우미 import 기본글꼴
+    from pathlib import Path
+    글꼴 = {"font_path": 기본글꼴} if 기본글꼴 and Path(기본글꼴).exists() else {"font": "Malgun Gothic"}
+    점, 면 = extrude(Text(문구, 10, align=(Align.CENTER, Align.CENTER), **글꼴), 1).tessellate(0.06, 0.5)
+    P = np.array([(p.X, p.Y, p.Z) for p in 점])
+    W = 용접(P[np.array(면)])
+    if 부피(W) < 0:
+        W = W[:, ::-1]
+    P, T = 묶기(W)
+    P = P - [(P[:, 0].min() + P[:, 0].max()) / 2, (P[:, 1].min() + P[:, 1].max()) / 2, 0]
+    return P, T
+
+
+def 글자(V, 문구, 면="앞", 크기=None, 깊이=0.6, 돋움=False, 자리=(0, 0), 알림=None):
+    from scipy.ndimage import maximum_filter, minimum_filter
+    알림 = [] if 알림 is None else 알림
+    P, T = _글자틀(문구)
+    폭 = P[:, :2].max(0) - P[:, :2].min(0)
+    us, vs, 위, 두께, s, 가운데 = _높이판(V, 면)
+    원한 = 가운데 + np.array(자리, float)
+    멀기 = np.hypot(us[:, None] - 원한[0], vs[None] - 원한[1])
+    고름 = None
+    for 굴곡 in (max(0.4, 깊이 if not 돋움 else 0.4), 2.0):
+        for 큰 in ([float(크기)] if 크기 else 글자크기들):
+            창 = tuple(int(np.ceil(w * 큰 / 10 / s)) + 2 for w in 폭)
+            if 창[0] >= len(us) or 창[1] >= len(vs):
+                continue
+            꼭 = maximum_filter(위, 창, mode="constant", cval=np.inf)
+            낮 = minimum_filter(위, 창, mode="constant", cval=-np.inf)
+            살 = minimum_filter(두께, 창, mode="constant", cval=0)
+            with np.errstate(invalid="ignore"):
+                차 = 꼭 - 낮
+                됨 = np.isfinite(차) & (차 <= 굴곡) & (살 >= (0.8 if 돋움 else 깊이 + 차 + 0.8))
+            if 됨.any():
+                i, j = np.unravel_index(np.argmin(np.where(됨, 멀기, np.inf)), 됨.shape)
+                고름 = 큰, i, j, 꼭[i, j], 낮[i, j], 살[i, j], 차[i, j]
+                break
+        if 고름:
+            break
+    if not 고름:
+        raise ValueError(f"{면}쪽에 '{문구}'{' ' + format(float(크기), 'g') + 'mm로' if 크기 else ''} 새길 만한 평평한 자리가 없습니다. 다른 면이나 짧은 글자로 해 보세요.")
+    큰, i, j, 꼭, 낮, 살, 차 = 고름
+    if 차 > 0.4:
+        알림.append(f"글자 자리가 곡면이라 깊이가 고르지 않을 수 있습니다(높이 차 {차:.1f}mm).")
+    if 멀기[i, j] > 3:
+        알림.append(f"평평한 자리를 찾아 글자를 가운데에서 {멀기[i, j]:.0f}mm 옮겼습니다.")
+    if not 크기:
+        알림.append(f"글자 크기는 {큰:g}mm로 맞췄습니다.")
+    아래, 끝 = (낮 - min(0.5, 살 / 2), 꼭 + 깊이) if 돋움 else (낮 - 깊이, 꼭 + 1)
+    u, v, d = _틀(면)
+    Q = (us[i] + P[:, :1] * 큰 / 10) * u + (vs[j] + P[:, 1:2] * 큰 / 10) * v + (아래 + P[:, 2:3] * (끝 - 아래)) * d
+    return 합치기(V, (Q, T), not 돋움)
+
+
+class 구멍(tuple):
+    """(면, 지름, 가로자리, 세로자리, 깊이) + 관통·축·높이·열림·턱."""
+
+
+_구멍면 = {2: ("윗면", "밑면", "윗면"), 1: ("앞면", "앞면", "뒷면"), 0: ("옆면", "왼쪽면", "오른쪽면")}
+
+
+def 구멍찾기(V):
+    """삼각형 덩어리에서 X·Y·Z 방향으로 뚫린 둥근 구멍을 찾는다."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    P, T = 묶기(V)
+    n, _ = 법선(P[T], True)
+    E = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    주인 = np.tile(np.arange(len(T)), 3)
+    순 = np.lexsort((E[:, 1], E[:, 0]))
+    E, 주인 = E[순], 주인[순]
+    같 = (E[1:] == E[:-1]).all(1)
+    a, b = 주인[:-1][같], 주인[1:][같]
+    굽음 = (n[a] * n[b]).sum(1) > 0.64
+    결과 = []
+    for 축 in (2, 1, 0):
+        x, y = [k for k in range(3) if k != 축]
+        벽 = np.abs(n[:, 축]) < 0.02
+        골 = 벽[a] & 벽[b] & 굽음
+        표 = connected_components(coo_matrix((np.ones(골.sum()), (a[골], b[골])), shape=(len(T),) * 2), directed=False)[1]
+        수 = np.bincount(표)
+        for c in np.flatnonzero(수 >= 10):
+            안 = np.flatnonzero(표 == c)
+            Q = P[np.unique(T[안])]
+            q, h = Q[:, [x, y]], Q[:, 축]
+            중 = q.mean(0)
+            A = np.c_[2 * (q - 중), np.ones(len(q))]
+            해, *_ = np.linalg.lstsq(A, ((q - 중) ** 2).sum(1), rcond=None)
+            o, r = 해[:2] + 중, np.sqrt(max(해[2] + (해[:2] ** 2).sum(), 0))
+            거 = np.hypot(*(q - o).T)
+            if r < 0.4 or np.abs(거 - r).max() > max(0.02 * r, 0.05):
+                continue
+            가 = P[T[안]].mean(1)[:, [x, y]]
+            if (n[안][:, [x, y]] * (o - 가)).sum(1).mean() <= 0:
+                continue  # 기둥(바깥쪽을 보는 벽)
+            각 = np.arctan2(*(q - o).T[::-1])
+            줄 = np.unique(np.round(각, 3))
+            if len(줄) < 6 or np.diff(np.r_[줄, 줄[0] + 2 * np.pi]).max() > np.radians(75):
+                continue
+            lo, hi = h.min(), h.max()
+            if hi - lo < 0.3:
+                continue
+            점 = np.zeros((2, 3))
+            점[:, [x, y]] = o
+            점[:, 축] = lo - 0.05, hi + 0.05
+            밖 = ~np.asarray(안인가(V, 점), bool)
+            if not 밖.any():
+                continue
+            칸 = np.searchsorted(줄, np.round(각, 3))
+            높턱, 낮턱 = np.full(len(줄), -np.inf), np.full(len(줄), np.inf)
+            np.maximum.at(높턱, 칸, h)
+            np.minimum.at(낮턱, 칸, h)
+            하나 = 구멍((_구멍면[축][0 if 밖.all() else 1 if 밖[0] else 2], round(2 * r, 2), float(o[0]), float(o[1]), float(hi - lo)))
+            하나.관통, 하나.축, 하나.높이, 하나.열림 = bool(밖.all()), 축, (float(lo), float(hi)), tuple(map(bool, 밖))
+            하나.턱 = float(낮턱.max()), float(높턱.min())
+            결과.append(하나)
+    return sorted(결과, key=lambda h: (-h.축, h[0], round(h[2], 1), round(h[3], 1), h.높이))
+
+
+def _축기둥(축, 자리, r, lo, hi, 각수=64):
+    점, d = np.zeros(3), np.zeros(3)
+    점[[k for k in range(3) if k != 축]] = 자리
+    점[축], d[축] = lo, 1
+    return 기둥(점, d, r, hi - lo, 각수)
+
+
+def _비었나(V, 축, 자리, r, 높이들):
+    """그 높이들에서 반지름 r 고리가 모두 빈 곳인가."""
+    각 = np.linspace(0, 2 * np.pi, 12, endpoint=False)
+    점 = np.zeros((len(높이들), 12, 3))
+    x, y = [k for k in range(3) if k != 축]
+    점[..., x], 점[..., y] = 자리[0] + r * np.cos(각), 자리[1] + r * np.sin(각)
+    점[..., 축] = np.array(높이들)[:, None]
+    return not np.asarray(안인가(V, 점.reshape(-1, 3)), bool).any()
+
+
+def 구멍바꾸기(V, 축, 자리, 지름, 높이, 새지름=None, 새자리=None):
+    후보 = [h for h in 구멍찾기(V) if h.축 == 축 and abs(h[1] - 지름) < 0.3 and np.hypot(h[2] - 자리[0], h[3] - 자리[1]) < 0.3
+          and abs(h.높이[0] - 높이[0]) + abs(h.높이[1] - 높이[1]) < 2]
+    if not 후보:
+        raise ValueError("고치려던 구멍을 찾지 못했습니다. `holes 이름`으로 번호를 다시 확인해 주세요.")
+    h = 후보[0]
+    r, (lo, hi), o = h[1] / 2, h.높이, (h[2], h[3])
+    새r = r if 새지름 is None else 새지름 / 2
+    새o = tuple(새자리) if 새자리 is not None else o
+    if 새자리 is not None or 새r < r - 0.01:
+        바닥 = h.턱[0] + 0.01 if h.열림[0] else lo - 0.02
+        끝 = h.턱[1] - 0.01 if h.열림[1] else hi + 0.02
+        V = 합치기(V, _축기둥(축, o, (r + 0.03) / np.cos(np.pi / 64), 바닥, 끝), False)
+    if 새r <= 0:
+        return V
+    끝들 = []
+    for 열, 끝, 쪽 in ((h.열림[0], lo, -1), (h.열림[1], hi, 1)):
+        늘 = next((e for e in (5, 2, 1, 0.3) if _비었나(V, 축, 새o, 새r, [끝 + 쪽 * e * f for f in (0.1, 0.4, 0.7, 1)])), 0.03) if 열 else -0.01
+        끝들.append(끝 + 쪽 * 늘)
+    return 합치기(V, _축기둥(축, 새o, 새r, *끝들), True)
+
+
+def 새구멍(V, 면, 지름, 깊이=0, 자리=(0, 0)):
+    """면 가운데에서 자리만큼 옮긴 곳에 구멍. 깊이 0이면 끝까지."""
+    u, v, d = _틀(면)
+    A, B, H = V @ u, V @ v, V @ d
+    x, y = (A.min() + A.max()) / 2 + 자리[0], (B.min() + B.max()) / 2 + 자리[1]
+    _, h, _, 부호 = 격자쏘기(V, u, v, d, np.array([x + 1.3e-4]), np.array([y + 1.7e-4]))
+    if not len(h):
+        raise ValueError("그 자리에는 뚫을 살이 없습니다. 자리를 바꿔 주세요.")
+    위 = h[부호 > 0].max()
+    바닥 = 위 - 깊이 if 깊이 else H.min() - 1
+    return 합치기(V, 기둥(x * u + y * v + 바닥 * d, d, 지름 / 2, H.max() + 1 - 바닥), True)
+
+
+def 깎기(V, 면, 두께):
+    _, _, d = _틀(면)
+    낮, 높 = V.reshape(-1, 3).min(0) - 5, V.reshape(-1, 3).max(0) + 5
+    k = int(np.abs(d).argmax())
+    if 두께 >= 높[k] - 낮[k] - 10.5:
+        raise ValueError("깎는 두께가 물건 크기보다 큽니다.")
+    if d[k] > 0:
+        낮[k] = 높[k] - 5 - 두께
+    else:
+        높[k] = 낮[k] + 5 + 두께
+    return 합치기(V, 상자(낮, 높), True)
+
+
+def _그물껍질(f, 원점, s):
+    """f>0인 덩어리의 겉면(바깥쪽을 보는 삼각형)."""
+    안 = f > 0
+    모양 = np.array(f.shape)
+    합, 수 = np.zeros((f.size, 3)), np.zeros(f.size)
+    네모 = []
+    for a in range(3):
+        b, c = (a + 1) % 3, (a + 2) % 3
+        앞, 뒤 = [slice(None)] * 3, [slice(None)] * 3
+        앞[a], 뒤[a] = slice(None, -1), slice(1, None)
+        IJK = np.argwhere(안[tuple(앞)] != 안[tuple(뒤)])
+        다음 = IJK.copy()
+        다음[:, a] += 1
+        f0, f1 = f[tuple(IJK.T)], f[tuple(다음.T)]
+        점 = IJK.astype(float)
+        점[:, a] += f0 / (f0 - f1)
+        넷 = []
+        for db, dc in ((-1, -1), (0, -1), (0, 0), (-1, 0)):
+            칸 = IJK.copy()
+            칸[:, b] += db
+            칸[:, c] += dc
+            번 = np.ravel_multi_index(tuple(칸.T), 모양)
+            np.add.at(합, 번, 점)
+            np.add.at(수, 번, 1)
+            넷.append(번)
+        넷 = np.stack(넷, 1)
+        네모.append(np.where((f0 > 0)[:, None], 넷, 넷[:, ::-1]))
+    네모 = np.concatenate(네모)
+    점 = 원점 + s * 합 / np.maximum(수, 1)[:, None]
+    return 점[np.concatenate([네모[:, [0, 1, 2]], 네모[:, [0, 2, 3]]])]
+
+
+def 속비우기(V, 두께=2, 물빠짐=3, 알림=None):
+    from scipy.ndimage import distance_transform_edt, label
+    알림 = [] if 알림 is None else 알림
+    낮, 높 = V.reshape(-1, 3).min(0), V.reshape(-1, 3).max(0)
+    s = max(0.4, ((높 - 낮).prod() / 6e6) ** (1 / 3))
+    if 두께 < 2 * s:
+        raise ValueError(f"물건이 커서 벽 {두께:g}mm로는 속을 고르게 비울 수 없습니다. 벽을 {np.ceil(20 * s) / 10:g}mm 이상으로 해 주세요.")
+    원점 = 낮 - s * np.array([1.4937, 1.4861, 1.4913])
+    모양 = np.ceil((높 - 원점) / s).astype(int) + 2
+    xs, ys, zs = (원점[k] + s * np.arange(모양[k]) for k in range(3))
+    칸, h, _, 부호 = 격자쏘기(V, *np.eye(3), xs, ys)
+    셈 = np.zeros((len(xs) * len(ys), len(zs) + 1), np.int16)
+    np.add.at(셈, (칸, np.searchsorted(zs, h)), -부호.astype(np.int16))
+    안 = (np.cumsum(셈, axis=1)[:, :-1] > 0).reshape(모양)
+    f = distance_transform_edt(안, sampling=s) - s / 2 - 두께
+    표, 개 = label(f > 0)
+    크 = np.bincount(표.ravel(), minlength=개 + 1) * s ** 3
+    크[0] = 0
+    남 = 크 > 50
+    if not 남.any():
+        raise ValueError(f"벽을 {두께:g}mm 남기면 비울 속이 거의 없습니다. 벽을 얇게 하거나 그대로 뽑으세요.")
+    f = np.where((f > 0) & ~남[표], -s / 2, f)
+    속 = _그물껍질(f, 원점, s)
+    V = np.concatenate([V, 속[:, ::-1]])
+    if 물빠짐:
+        빈 = f > 0
+        r = 물빠짐 / 2
+        표, 개 = label(빈)
+        for c in range(1, 개 + 1):
+            이 = 표 == c
+            for k in np.flatnonzero(이.any((0, 1)))[1:]:
+                넓 = distance_transform_edt(이[:, :, k], sampling=s)
+                if 넓.max() > r + 0.3:
+                    i, j = np.unravel_index(넓.argmax(), 넓.shape)
+                    V = 합치기(V, 기둥(np.array([xs[i] + 1.1e-3, ys[j] + 1.7e-3, 낮[2] - 1]), np.array([0, 0, 1.0]), r, zs[k] + 0.3 * s - 낮[2] + 1), True)
+                    break
+            else:
+                알림.append("빈 속 한 곳은 좁아서 물 빠짐 구멍을 못 냈습니다.")
+    알림.append(f"속을 비웠습니다: 벽 {두께:g}mm(±{max(0.3, s):.1f}mm 어림)" + (f", 바닥에 물 빠짐 구멍 {물빠짐:g}mm." if 물빠짐 else "."))
+    return V
+
+
+def _한일(V, 일, 비, 알림):
+    """덧붙인일 한 줄을 한다. 비 = 지금 배율 ÷ 그 일을 시킨 때 배율(자리·찾는 값만 따라간다)."""
+    무엇 = 일["일"]
+    자리 = tuple(비 * x for x in 일.get("자리", (0, 0)))
+    if 무엇 == "글자":
+        return 글자(V, 일["문구"], 일.get("면", "앞"), 일.get("크기"), 일.get("깊이", 0.6), 일.get("돋움", False), 자리, 알림)
+    if 무엇 == "구멍바꾸기":
+        새 = 일.get("새자리")
+        return 구멍바꾸기(V, 일["축"], 자리, 일["지름"] * 비, [비 * x for x in 일["높이"]], 일.get("새지름"), 새 and [비 * x for x in 새])
+    if 무엇 == "새구멍":
+        return 새구멍(V, 일["면"], 일["지름"], 일.get("깊이", 0), 자리)
+    if 무엇 == "깎기":
+        return 깎기(V, 일["면"], 일["두께"])
+    if 무엇 == "속비우기":
+        return 속비우기(V, 일.get("두께", 2), 일.get("물빠짐", 3), 알림)
+    raise ValueError(f"받은 3D 파일(삼각형 모양)에는 '{무엇}'을 할 수 없습니다. 글자·구멍·깎기·속비우기·나누기·크기 바꾸기는 됩니다.")
