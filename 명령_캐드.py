@@ -1535,6 +1535,47 @@ def cmd_drop(높이m="", *_):
     print("충격 하중은 멈추는 거리에 따라 크게 달라집니다(짧게 멈출수록 큼). 낙하 시험은 별도로 하세요. " + REF)
 
 
+# ------------------------------------------------------------------ 메이커 전자·구동
+def cmd_lead(리드mm="", rpm="", *_):
+    """lead 8 300 — 리드스크류 리드(mm/회)와 회전수로 이동 속도."""
+    L, n = _num(리드mm), _num(rpm)
+    if not L or not n or L <= 0 or n <= 0:
+        return print("쓰는 법: lead 리드mm rpm   예: lead 8 300")
+    v = L * n
+    print(f"리드 {L:g}mm × {n:g}rpm = {v:.0f} mm/분 ({v / 60:.1f} mm/초)")
+    print("스텝모터는 고속에서 토크가 급감하니 사양서 토크 곡선을 확인하세요. 리드(=피치×줄 수)와 피치를 헷갈리지 마세요. " + REF)
+
+
+def cmd_trace(전류A="", 구리oz="1", 온도상승="10", *_):
+    """trace 1 1 10 — 외층 PCB 배선 폭(IPC-2221 식)."""
+    I, oz, dT = _num(전류A), _num(구리oz), _num(온도상승)
+    if not I or not oz or not dT or min(I, oz, dT) <= 0:
+        return print("쓰는 법: trace 전류A [구리 oz] [온도상승℃]   예: trace 1 1 10")
+    area = (I / (0.048 * dT ** 0.44)) ** (1 / 0.725)  # mil^2
+    w = area / (1.378 * oz) * 0.0254
+    print(f"{I:g}A, 구리 {oz:g}oz, 온도 상승 {dT:g}℃: 외층 배선 폭 약 {w:.2f}mm (내층은 약 2배 이상)")
+    print("대략적 식이라 여유를 두고, 긴 배선·열이 모이는 곳은 더 넓게 하세요. 기판 제조사 규칙 확인. " + REF)
+
+
+def cmd_charge(용량mAh="", 충전mA="", *_):
+    """charge 2000 500 — 배터리 충전 시간 어림(손실 20% 가산)."""
+    C, I = _num(용량mAh), _num(충전mA)
+    if not C or not I or C <= 0 or I <= 0:
+        return print("쓰는 법: charge 용량mAh 충전전류mA   예: charge 2000 500")
+    print(f"{C:g}mAh ÷ {I:g}mA × 1.2 = 약 {C / I * 1.2:.1f}시간")
+    print("리튬 셀은 충전기(CC/CV) 사양을 지키고 1C 이하로 충전하세요. 보호회로 없는 셀은 직접 충전하지 마세요. " + REF)
+
+
+def cmd_awg(번호="", *_):
+    """awg 18 — AWG 전선 번호의 지름·단면적."""
+    n = _num(번호)
+    if n is None or not (0 <= n <= 40):
+        return print("쓰는 법: awg 번호(0~40)   예: awg 18")
+    d = 0.127 * 92 ** ((36 - n) / 39)
+    print(f"AWG {n:g}: 지름 약 {d:.3f}mm, 단면적 약 {math.pi / 4 * d * d:.3f}mm²")
+    print("허용 전류는 피복·묶음·온도에 따라 달라 이 값으로 정하지 마세요. 국내 전선은 mm² 규격을 씁니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1629,6 +1670,10 @@ def 자체시험():
         cmd_lights("20","300","800","0.6")
         cmd_heat("10","40","2000")
         cmd_drop("1")
+        cmd_lead("8","300")
+        cmd_trace("1","1","10")
+        cmd_charge("2000","500")
+        cmd_awg("18")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1711,4 +1756,8 @@ def 자체시험():
     assert '= 12.5 → 13개' in text, 'lights이 다릅니다'
     assert '약 14.0분' in text, 'heat이 다릅니다'
     assert '약 4.43m/s' in text, 'drop이 다릅니다'
+    assert '= 2400 mm/분' in text, 'lead이 다릅니다'
+    assert '배선 폭 약 0.30mm' in text, 'trace이 다릅니다'
+    assert '약 4.8시간' in text, 'charge이 다릅니다'
+    assert '지름 약 1.024mm, 단면적 약 0.823mm²' in text, 'awg이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
