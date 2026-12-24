@@ -989,6 +989,138 @@ def cmd_boltlen(두께="", 나사="M4", *_):
     print("머리가 판에 묻히는 접시머리·카운터보어면 그만큼 더 짧게 봅니다. 너트 높이는 보통 너트 기준 어림. " + REF)
 
 
+# ------------------------------------------------------------------ stair
+def cmd_stair(층고="", 목표챌판="170", *_):
+    """stair 2800 [170] — 층고로 계단 단 수·챌판(오름)·디딤판(밟는 폭) 어림."""
+    H, r0 = _num(층고), _num(목표챌판)
+    if not H or not r0 or H <= 0 or r0 <= 0:
+        return print("쓰는 법: stair 층고mm [목표 챌판mm]   예: stair 2800 170")
+    n = max(1, round(H / r0))
+    r = H / n
+    t = 630 - 2 * r
+    print(f"층고 {H:g}mm → {n}단(오름 {n}개), 챌판 {r:.1f}mm, 디딤판 약 {t:.0f}mm (2×챌판+디딤판=630 기준), 수평 길이 약 {(n - 1) * t / 1000:.2f}m")
+    print(f"- 경사 약 {math.degrees(math.atan(r / t)):.1f}°. 편한 계단은 챌판 150~190, 디딤판 250~300이 흔합니다. 건축법·장소별 최대 챌판/최소 디딤판 기준은 현행 조문 확인. " + REF)
+
+
+# ------------------------------------------------------------------ resistor
+_E12 = [10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82]
+
+
+def cmd_resistor(전원V="", LED전압V="", 전류mA="20", *_):
+    """resistor 5 2 20 — LED 직렬 저항 값(E12 표준값으로 올림)과 저항 발열."""
+    V, Vf, I = _num(전원V), _num(LED전압V), _num(전류mA)
+    if not V or not Vf or not I or V <= Vf or I <= 0:
+        return print("쓰는 법: resistor 전원V LED전압V [전류mA]   예: resistor 5 2 20   (빨강 약 2V, 흰·파랑 약 3V)")
+    R = (V - Vf) / (I / 1000)
+    cand = None
+    for dec in (1, 10, 100, 1000, 10000, 100000):
+        for m in _E12:
+            if m * dec / 10 >= R:
+                cand = m * dec / 10
+                break
+        if cand:
+            break
+    print(f"R = (전원 {V:g} − LED {Vf:g}) ÷ {I:g}mA = {R:.0f}Ω → 표준값(E12) {cand:.0f}Ω 이상 사용")
+    print(f"- 저항 발열 약 {(V - Vf) * I / 1000 * 1000:.0f}mW(보통 1/4W=250mW 저항이면 충분). 실제 LED 순방향 전압은 제품마다 달라 데이터시트 확인. " + REF)
+
+
+# ------------------------------------------------------------------ battery
+def cmd_battery(용량mAh="", 전류mA="", *_):
+    """battery 2000 500 — 배터리 사용 시간 어림(효율 80% 가정)."""
+    c, i = _num(용량mAh), _num(전류mA)
+    if not c or not i or c <= 0 or i <= 0:
+        return print("쓰는 법: battery 용량mAh 소비전류mA   예: battery 2000 500")
+    h = c / i
+    print(f"{c:g}mAh ÷ {i:g}mA = 이론 {h:.1f}시간, 실사용 약 {h * 0.8:.1f}시간(효율 80% 가정)")
+    print("배터리 전압이 다른 회로면 전력(Wh)으로 비교하세요: Wh = V × Ah. 겨울·고전류에서는 더 줄어듭니다. " + REF)
+
+
+# ------------------------------------------------------------------ 조경 (landscape)
+def cmd_plant(면적="", 간격="", *_):
+    """plant 100 0.5 — 면적(㎡)·식재 간격(m)으로 나무·꽃 수량(정방형·삼각형 배식)."""
+    A, g = _num(면적), _num(간격)
+    if not A or not g or A <= 0 or g <= 0:
+        return print("쓰는 법: plant 면적㎡ 간격m   예: plant 100 0.5   (간격 = 포기 사이 거리)")
+    sq = A / (g * g)
+    tri = A / (0.866 * g * g)
+    print(f"{A:g}㎡에 간격 {g:g}m로 심으면: 정방형 배식 약 {math.ceil(sq)}주, 삼각형(지그재그) 배식 약 {math.ceil(tri)}주")
+    print("가장자리 여유와 고사 대비로 5~10% 더 주문하는 경우가 많습니다. 수종별 권장 간격은 식재 설계 기준·묘목 규격 확인. " + REF)
+
+
+def cmd_turf(면적="", *_):
+    """turf 50 — 잔디 면적(㎡)으로 떼장·롤 수량(로스 10%)."""
+    A = _num(면적)
+    if not A or A <= 0:
+        return print("쓰는 법: turf 면적㎡   예: turf 50")
+    ea = A / 0.09
+    print(f"{A:g}㎡: 떼장(30×30cm 1장 0.09㎡) 약 {math.ceil(ea)}장, 로스 10% 더하면 {math.ceil(ea * 1.1)}장")
+    print(f"- 롤 잔디(1㎡ 롤 기준)면 {math.ceil(A * 1.1)}롤. 규격은 판매처마다 달라 확인하세요. 깔기 전 토양 정지·배수 구배 1~2% 확보. " + REF)
+
+
+_SOIL_DENS = {"토사": 1.6, "마사토": 1.7, "자갈": 1.6, "모래": 1.6, "배양토": 1.0, "바크": 0.3}
+
+
+def cmd_soil(면적="", 두께mm="", 재료="토사", *_):
+    """soil 30 300 토사 — 면적(㎡)·두께(mm)로 성토·객토·멀칭 부피와 대략 무게."""
+    A, t = _num(면적), _num(두께mm)
+    키 = next((k for k in _SOIL_DENS if k == 재료), None)
+    if not A or not t or A <= 0 or t <= 0 or 키 is None:
+        return print("쓰는 법: soil 면적㎡ 두께mm [재료]   예: soil 30 300 토사   (" + " ".join(_SOIL_DENS) + ")")
+    v = A * t / 1000
+    d = _SOIL_DENS[키]
+    print(f"{키} {A:g}㎡ × {t:g}mm = {v:.2f} m³ (다짐·로스 10% 더하면 {v * 1.1:.2f} m³)")
+    print(f"- 무게 약 {v * d:.1f}톤(밀도 약 {d} t/m³ 어림). 덤프 5톤이면 약 {math.ceil(v * d / 5)}대분. 함수율·다짐에 따라 달라집니다. " + REF)
+
+
+def cmd_paving(면적="", 가로mm="", 세로mm="", *_):
+    """paving 20 300 300 — 면적(㎡)·블록 크기(mm)로 포장재 수량(줄눈·로스 5%)."""
+    A, w, h = _num(면적), _num(가로mm), _num(세로mm)
+    if not A or not w or not h or A <= 0 or w <= 0 or h <= 0:
+        return print("쓰는 법: paving 면적㎡ 가로mm 세로mm   예: paving 20 300 300")
+    ea = A / (w * h / 1e6)
+    print(f"{A:g}㎡에 {w:g}×{h:g}mm 블록: 약 {math.ceil(ea)}장, 로스 5% 더하면 {math.ceil(ea * 1.05)}장")
+    print("줄눈 폭만큼 장수가 약간 줄 수 있습니다. 자르는 판석·곡선 구간은 로스를 10% 이상 잡으세요. 기층(잡석·모래) 두께는 `soil` 명령으로 계산. " + REF)
+
+
+def cmd_grade(높이차="", 길이="", *_):
+    """grade 0.5 10 — 구배(조경·배수) 높이차·수평 길이로 경사 %와 각도(배수·휠체어·계단 판단)."""
+    dh, L = _num(높이차), _num(길이)
+    if dh is None or not L or L <= 0:
+        return print("쓰는 법: grade 높이차 수평길이(같은 단위)   예: grade 0.5 10")
+    pct = dh / L * 100
+    print(f"경사 {pct:.1f}% (약 {math.degrees(math.atan(dh / L)):.2f}°, 1:{L / dh:.1f})" if dh else "경사 0% (평평함)")
+    print("- 마당 배수는 보통 1~2% 이상, 포장 위 물빠짐은 1.5~2%가 흔합니다. 휠체어 경사로는 약 1:12(8.3%) 이하가 일반적이며 법정 기준은 현행 조문 확인. " + REF)
+
+
+def cmd_fence(길이="", 간격="2", *_):
+    """fence 30 2 — 울타리 길이·기둥 간격으로 기둥(말뚝) 수와 가로대 길이."""
+    L, g = _num(길이), _num(간격)
+    if not L or not g or L <= 0 or g <= 0:
+        return print("쓰는 법: fence 길이m [기둥 간격m]   예: fence 30 2")
+    n = math.ceil(L / g) + 1
+    print(f"{L:g}m, 간격 {g:g}m: 말뚝 {n}개, 칸 {n - 1}개 (닫힌 사각 둘레면 모서리 중복으로 1개 줄어듭니다)")
+    print(f"- 가로대 한 줄이면 약 {L:g}m, 두 줄이면 {L * 2:g}m. 모서리·문기둥은 더 굵게, 기초 깊이는 지역 동결 깊이를 확인. " + REF)
+
+
+def cmd_sprinkler(면적="", 반경="", *_):
+    """sprinkler 100 4 — 면적(㎡)·살수 반경(m)으로 스프링클러 헤드 수 어림."""
+    A, r = _num(면적), _num(반경)
+    if not A or not r or A <= 0 or r <= 0:
+        return print("쓰는 법: sprinkler 면적㎡ 살수반경m   예: sprinkler 100 4")
+    n = math.ceil(A / (r * r))
+    print(f"{A:g}㎡, 반경 {r:g}m: 헤드 간격을 반경과 같게(헤드-투-헤드) 정방 배치하면 약 {n}개")
+    print("살수 범위가 겹쳐야 마른 곳이 없습니다. 바람·수압·헤드 종류에 따라 달라지니 제품 데이터시트의 살수 반경으로 확인하세요. " + REF)
+
+
+def cmd_irrigation(면적="", 깊이mm="5", *_):
+    """irrigation 100 5 — 면적(㎡)·하루 물 깊이(mm)로 하루 필요한 물(리터)."""
+    A, d = _num(면적), _num(깊이mm)
+    if not A or not d or A <= 0 or d <= 0:
+        return print("쓰는 법: irrigation 면적㎡ [하루 mm]   예: irrigation 100 5   (1mm = ㎡당 1리터)")
+    print(f"{A:g}㎡ × {d:g}mm = 하루 약 {A * d:.0f}리터 ({A * d / 1000:.2f} m³)")
+    print("여름 잔디는 하루 4~6mm 안팎으로 보기도 하나, 토양·수종·날씨에 따라 크게 다릅니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1033,6 +1165,17 @@ def 자체시험():
         cmd_bearing("608")
         cmd_key("20")
         cmd_boltlen("12", "M4")
+        cmd_stair("2800")
+        cmd_resistor("5", "2", "20")
+        cmd_battery("2000", "500")
+        cmd_plant("100", "0.5")
+        cmd_turf("50")
+        cmd_soil("30", "300", "토사")
+        cmd_paving("20", "300", "300")
+        cmd_grade("0.5", "10")
+        cmd_fence("30", "2")
+        cmd_sprinkler("100", "4")
+        cmd_irrigation("100", "5")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1064,6 +1207,17 @@ def 자체시험():
     assert "안지름 8 × 바깥지름 22 × 폭 7" in text, "bearing이 다릅니다"
     assert "평행키 6×6mm" in text, "key가 다릅니다"
     assert "최소 16.6mm" in text and "표준 길이로는 20mm" in text, "boltlen이 다릅니다"
+    assert "16단(오름 16개), 챌판 175.0mm, 디딤판 약 280mm" in text, "stair가 다릅니다"
+    assert "표준값(E12) 150Ω" in text, "resistor가 다릅니다"
+    assert "실사용 약 3.2시간" in text, "battery가 다릅니다"
+    assert "정방형 배식 약 400주" in text and "삼각형(지그재그) 배식 약 462주" in text, "plant가 다릅니다"
+    assert "약 556장, 로스 10% 더하면 612장" in text, "turf가 다릅니다: " + text
+    assert "= 9.00 m³" in text, "soil이 다릅니다"
+    assert "약 223장, 로스 5% 더하면 234장" in text, "paving이 다릅니다"
+    assert "경사 5.0%" in text, "slope가 다릅니다"
+    assert "말뚝 16개" in text, "fence가 다릅니다"
+    assert "정방 배치하면 약 7개" in text, "sprinkler가 다릅니다"
+    assert "하루 약 500리터" in text, "irrigation이 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
