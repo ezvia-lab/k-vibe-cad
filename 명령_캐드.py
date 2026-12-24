@@ -1694,6 +1694,71 @@ def cmd_pwm(듀티="", 전압V="", *_):
     print("평균 전압은 DC 모터·LED 밝기 감각에만 대응됩니다. 유도성 부하에는 환류 다이오드가 필요합니다. " + REF)
 
 
+# ------------------------------------------------------------------ 현장 계산 도우미
+def cmd_mix(총량="", 비율="", *_):
+    """mix 300 2:1 — 총량을 비율(A:B[:C])로 나눠 각 성분의 양."""
+    T = _num(총량)
+    parts = []
+    for p in str(비율).replace("대", ":").split(":"):
+        v = _num(p)
+        if v is None or v < 0:
+            parts = []
+            break
+        parts.append(v)
+    if not T or T <= 0 or len(parts) < 2 or sum(parts) <= 0:
+        return print("쓰는 법: mix 총량 비율   예: mix 300 2:1   (에폭시·희석·시멘트 배합 등)")
+    s = sum(parts)
+    out = ", ".join(f"{chr(65 + i)} {T * p / s:.1f}" for i, p in enumerate(parts))
+    print(f"총 {T:g}을 {'  :  '.join(f'{p:g}' for p in parts)}로 나누면: {out}")
+    print("제품마다 혼합 비율이 무게비/부피비 중 어느 쪽인지 설명서를 확인하세요. " + REF)
+
+
+def cmd_ratio(a="", b="", c="", *_):
+    """ratio 10 25 40 — a:b = c:? 비례 계산(축척·환산)."""
+    A, B, C = _num(a), _num(b), _num(c)
+    if not A or B is None or C is None:
+        return print("쓰는 법: ratio a b c   예: ratio 10 25 40   (10:25 = 40:?)")
+    print(f"{A:g} : {B:g} = {C:g} : {C * B / A:.3f}  (배율 {B / A:.4g}배)")
+    print("도면 축척 환산이면 scale 명령도 있습니다. " + REF)
+
+
+def cmd_percent(기준="", 비교="", *_):
+    """percent 80 100 — 기준값에서 비교값으로 증감률(%)."""
+    a, b = _num(기준), _num(비교)
+    if not a or b is None:
+        return print("쓰는 법: percent 기준 비교   예: percent 80 100")
+    d = (b - a) / abs(a) * 100
+    print(f"{a:g} → {b:g}: {'+' if d >= 0 else ''}{d:.2f}% ({'증가' if d > 0 else '감소' if d < 0 else '변화 없음'}), 차이 {b - a:g}")
+    print("거꾸로 몇 % 늘리면 얼마인지는 기준×(1+비율)로 계산합니다. " + REF)
+
+
+def cmd_avg(*값):
+    """avg 50.1 50.3 49.9 — 측정값 평균·편차·범위."""
+    v = [_num(x) for x in 값]
+    if len(v) < 2 or any(x is None for x in v):
+        return print("쓰는 법: avg 값1 값2 [값3 …]   예: avg 50.1 50.3 49.9 50.2")
+    n = len(v)
+    m = sum(v) / n
+    sd = math.sqrt(sum((x - m) ** 2 for x in v) / (n - 1))
+    print(f"{n}개: 평균 {m:.4f}, 표준편차 {sd:.4f}, 최소 {min(v):g}, 최대 {max(v):g}, 범위 {max(v) - min(v):.4g}")
+    print("출력물 치수 보정은 여러 곳을 재서 평균으로 하세요(shrink 로 수축 보정). 측정기 오차도 고려하세요. " + REF)
+
+
+def cmd_hours(*시간):
+    """hours 1h30m 45m 2h — 시간 합산(출력 시간 더하기)."""
+    import re as _re
+    total = 0
+    for t in 시간:
+        mt = _re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?", str(t).lower())
+        if not mt or not (mt.group(1) or mt.group(2)):
+            return print("쓰는 법: hours 1h30m 45m 2h   (h=시간, m=분)")
+        total += float(mt.group(1) or 0) * 60 + float(mt.group(2) or 0)
+    if not 시간:
+        return print("쓰는 법: hours 1h30m 45m 2h   (h=시간, m=분)")
+    print(f"합계 {int(total // 60)}시간 {total % 60:.0f}분 (총 {total:.0f}분 = {total / 60:.2f}시간)")
+    print("슬라이서 출력 시간은 가속·냉각에 따라 실제와 차이가 날 수 있습니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1803,6 +1868,11 @@ def 자체시험():
         cmd_vdiv("12","10000","4700")
         cmd_timer555("1000","10000","1")
         cmd_pwm("50","12")
+        cmd_mix("300","2:1")
+        cmd_ratio("10","25","40")
+        cmd_percent("80","100")
+        cmd_avg("50.1","50.3","49.9","50.2")
+        cmd_hours("1h30m","45m","2h")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1900,4 +1970,9 @@ def 자체시험():
     assert '출력 약 3.837V' in text, 'vdiv이 다릅니다'
     assert '주파수 약 68.6Hz' in text, 'timer555이 다릅니다'
     assert '평균 전압 약 6.00V' in text, 'pwm이 다릅니다'
+    assert 'A 200.0, B 100.0' in text, 'mix이 다릅니다'
+    assert '= 40 : 100.000' in text, 'ratio이 다릅니다'
+    assert '+25.00% (증가)' in text, 'percent이 다릅니다'
+    assert '평균 50.1250' in text, 'avg이 다릅니다'
+    assert '합계 4시간 15분' in text, 'hours이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
