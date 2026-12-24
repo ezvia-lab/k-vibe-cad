@@ -170,8 +170,30 @@ def 방향평가(tris):
     return rows
 
 
-def _추천(rows):
-    return min(rows, key=lambda r: (round(r["받침_mm2"] / 100), -r["닿는면_mm2"], r["높이_mm"]))
+def _추천(rows, 힘방향=""):
+    """받침 적고 넓게 닿는 방향. 힘방향("XY"처럼 당겨지거나 휘는 축)이 있으면 그 축으로 쌓는 방향은 뺀다(층 사이가 벌어진다)."""
+    좋음 = [r for r in rows if r["방향"][1] not in 힘방향] or rows
+    return min(좋음, key=lambda r: (round(r["받침_mm2"] / 100), -r["닿는면_mm2"], r["높이_mm"]))
+
+
+def _힘방향(값):
+    """model.py의 힘방향 = "XY"를 읽는다. 축 글자(X·Y·Z)만 남긴다."""
+    return "".join(c for c in "XYZ" if c in str(값 or "").upper())
+
+
+def _힘필요(info):
+    """힘을 받는 물건인데 힘방향이 안 적혀 있나."""
+    return bool(info.get("힘받음")) and not info.get("힘방향")
+
+
+def 눕히기(tris, 방향):
+    """고른 면이 바닥에 오게 돌려 z=0에 앉히고 가운데를 원점으로 옮긴 삼각형들."""
+    f = 회전[방향][1]
+    t2 = [tuple(f(*p) for p in t) for t in tris]
+    lo = [min(p[i] for t in t2 for p in t) for i in range(3)]
+    hi = [max(p[i] for t in t2 for p in t) for i in range(3)]
+    d = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2])
+    return [tuple(tuple(p[i] - d[i] for i in range(3)) for p in t) for t in t2]
 
 
 def cmd_orient(이름="", *_):
@@ -182,13 +204,20 @@ def cmd_orient(이름="", *_):
     if not r:
         sys.exit(1)
     rows = 방향평가(삼각형읽기(r[1] / "model.stl"))
-    best = _추천(rows)
+    힘 = r[2].get("힘방향", "")
+    best = _추천(rows, 힘)
     print(f"{REF} 출력 방향 6가지 비교 (45도 넘는 내민 면을 받침 필요로 계산)")
     for x in rows:
-        mark = " <- 추천" if x is best else ""
+        mark = " <- 추천" if x is best else " (힘 받는 쪽으로 층이 쌓여 약함)" if x["방향"][1] in 힘 else ""
         print(f"- {x['이름']}: 받침 {x['받침_mm2'] / 100:.1f}cm², 바닥에 닿는 면 {x['닿는면_mm2'] / 100:.1f}cm², 높이 {x['높이_mm']:.0f}mm{mark}")
     print(f"추천: {best['이름']} - 받침이 가장 적고(또는 비슷하면) 바닥에 넓게 닿고 낮을수록 안정적이고 빨리 뽑힙니다.")
-    print("힘을 받는 방향은 층 결과 나란하게(층 사이가 약함) 해야 하지만, 이 도구는 힘 방향을 자동으로 알 수 없습니다. 직접 확인하세요.")
+    if 힘:
+        print(f"힘 받는 방향({'·'.join(힘)}축)으로 층이 쌓이는 자세는 추천에서 뺐습니다(층 사이가 가장 약함).")
+    elif _힘필요(r[2]):
+        print("무게를 받는 물건인데 힘 방향이 적혀 있지 않아 위 추천은 '뽑기 쉬운 순서'일 뿐입니다. "
+              "model.py에 힘방향 = \"XY\"처럼 휘거나 당겨지는 축을 적으면 그 방향을 빼고 고릅니다.")
+    else:
+        print("힘을 받는 물건이면 model.py에 힘방향 = \"XY\"처럼 적어 주세요. 층 사이가 약해 그 축으로는 쌓지 않는 것이 좋습니다.")
 
 
 # ---------- material ----------
@@ -346,8 +375,13 @@ def 주문서(이름, 수량="1", 재료="PLA", 색=""):
         lines.append("꼭 맞아야 하는 치수: " + ", ".join(f"{k} {v}" for k, v in must.items()))
     try:  # 무게·시간·재료비 어림은 우리 쪽 참고값이라 업체에 보내는 글에는 넣지 않는다(cost 명령·info.json에 있음)
         tris = 삼각형읽기(out / "model.stl")
-        best = _추천(방향평가(tris))
-        lines.append(f"출력 방향 추천: {best['이름']} (참고용이며 안전을 보증하지 않습니다)")
+        best = _추천(방향평가(tris), info.get("힘방향", ""))
+        if info.get("힘방향"):
+            lines.append(f"출력 방향: {best['이름']}. 힘을 받는 {'·'.join(info['힘방향'])}축으로 층이 쌓이지 않게 해 주세요 (참고용이며 안전을 보증하지 않습니다)")
+        elif _힘필요(info):
+            lines.append("출력 방향: 무게를 받는 물건이라 층이 힘 방향으로 쌓이지 않게 상의 부탁드립니다")
+        else:
+            lines.append(f"출력 방향 추천: {best['이름']} (참고용이며 안전을 보증하지 않습니다)")
     except Exception as e:
         lines.append(f"방향은 계산하지 못했습니다({type(e).__name__}).")
     lines.append("앞 버전과 바뀐 점: " + " / ".join(info.get("바뀐점", ["없음"])))
@@ -369,6 +403,8 @@ def _중요(module, info):
 
 def build_hook(out, shape, module, info):
     notes = _중요(module, info)
+    info["힘방향"] = _힘방향(module.get("힘방향"))
+    info["힘받음"] = any(module.get(k) for k in ("ARM", "LOAD")) or module.get("MOUNT") == "벽"
     try:
         tris = 삼각형읽기(Path(out) / "model.stl")
         a = 어림(tris, "PLA", 20.0)

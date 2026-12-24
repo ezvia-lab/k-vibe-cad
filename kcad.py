@@ -836,32 +836,49 @@ def dot(u, v):
 
 
 def thinnest(stl, limit=1.2, samples=600):
-    """벽에서 안쪽으로 선을 쏴 마주 보는 면까지의 거리를 잰다. limit보다 얇은 곳 중 최솟값 mm(없으면 None).
-    면 가운데만 골라 재는 간이 점검이라, 좁은 곳을 놓칠 수 있다."""
-    tris = []
-    for f in read_stl(stl):
-        a, b, c = f[3:6], f[6:9], f[9:12]
-        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
-        n = cross(u, v)
-        length = math.hypot(*n)
-        if length > 1e-9:
-            tris.append((a, b, c, u, v, [x / length for x in n]))
+    """limit보다 얇은 곳 중 가장 얇은 두께 mm(없으면 None). 자리까지 알려면 thin_spot."""
+    spot = thin_spot(stl, limit, samples * 4)
+    return spot[0] if spot else None
+
+
+def thin_spot(stl, limit=1.2, samples=2400):
+    """벽 겉에서 안쪽으로 선을 쏴 마주 보는 면까지 잰다. 가장 얇은 곳의 (두께, (x, y, z)) 또는 None.
+    넓은 면일수록 여러 점에서 재는 간이 점검이라, 좁은 곳을 놓칠 수 있다."""
+    import numpy as np
+    f = np.array([row[3:12] for row in read_stl(stl)], float).reshape(-1, 3, 3)
+    n = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0])
+    size = np.linalg.norm(n, axis=1)
+    f, n, size = f[size > 1e-9], n[size > 1e-9], size[size > 1e-9]
+    n = n / size[:, None]
+    # 삼각형마다 가운데 1점 + 넓이에 비례한 점들(같은 모양이면 늘 같은 자리)
+    pick = np.linspace(0, len(f) - 1, min(len(f), samples)).astype(int)
+    where = np.concatenate([pick, np.searchsorted(np.cumsum(size), (np.arange(samples) + 0.5) / samples * size.sum()).clip(0, len(f) - 1)])
+    r = np.random.default_rng(7).random((len(where), 2))
+    r[:len(pick)] = (4 / 9, 0.5)  # 무게중심
+    a = np.sqrt(r[:, 0])
+    w = np.stack([1 - a, a * (1 - r[:, 1]), a * r[:, 1]], 1)
+    p = (f[where] * w[:, :, None]).sum(1)
+    low, high = f.min(1), f.max(1)
     best = None
-    for a, b, c, _, _, n in tris[::max(1, len(tris) // samples)]:
-        d = [-x for x in n]
-        o = [(a[i] + b[i] + c[i]) / 3 + d[i] * 1e-4 for i in range(3)]
-        for p, _, _, u, v, m in tris:
-            if dot(n, m) > -0.8:  # 마주 보는 면만. 뾰족한 모서리를 벽으로 착각하지 않게
-                continue
-            h = cross(d, v)
-            det = dot(u, h)
-            if abs(det) < 1e-9:
-                continue
-            s = [o[i] - p[i] for i in range(3)]
-            q = cross(s, u)
-            x, y, t = dot(s, h) / det, dot(d, q) / det, dot(v, q) / det
-            if x >= 0 and y >= 0 and x + y <= 1 and 0 < t < limit - 0.01 and (best is None or t < best):
-                best = t
+    for o, d in zip(p, -n[where]):
+        o2 = o + d * 1e-4
+        reach = o2 + d * limit
+        near = ((low <= np.maximum(o2, reach) + 1e-6) & (high >= np.minimum(o2, reach) - 1e-6)).all(1)
+        near &= n @ d > 0.8  # 마주 보는 면만. 뾰족한 모서리를 벽으로 착각하지 않게
+        t = f[near]
+        if not len(t):
+            continue
+        u, v = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+        h = np.cross(d, v)
+        det = (u * h).sum(1)
+        ok = np.abs(det) > 1e-9
+        s = o2 - t[ok][:, 0]
+        q = np.cross(s, u[ok])
+        x, y = (s * h[ok]).sum(1) / det[ok], (q @ d) / det[ok]
+        far = (v[ok] * q).sum(1) / det[ok]
+        far = far[(x >= 0) & (y >= 0) & (x + y <= 1) & (far > 0) & (far < limit - 0.01)]
+        if len(far) and (best is None or far.min() < best[0]):
+            best = float(far.min()), tuple(float(c) for c in o)
     return best
 
 
@@ -994,7 +1011,7 @@ def cmd_calc(length, width, thick, kg="", support="", *_):
 
 def diagnose(stl, module):
     found = []
-    if len(read_stl(stl)) > 5000:
+    if len(read_stl(stl)) > 40000:
         found.append("벽 두께: 모양이 복잡해 이 화면에서는 생략했습니다(AI에게 점검을 요청하세요).")
     else:
         found.append(wall_line(stl))
@@ -1067,11 +1084,25 @@ def model_printer(model):
     return ""
 
 
+def place_word(point, low, high):
+    """모델 안의 자리를 말로 바꾼다(예: 오른쪽·앞·위)."""
+    words = []
+    for value, a, b, names in zip(point, low, high, (("왼쪽", "오른쪽"), ("앞", "뒤"), ("아래", "위"))):
+        part = (value - a) / (b - a) if b > a else 0.5
+        if part < 0.34 or part > 0.66:
+            words.append(names[part > 0.5])
+    return "·".join(words) or "가운데"
+
+
 def wall_line(stl):
-    wall = thinnest(stl)
-    if wall is None:
+    spot = thin_spot(stl)
+    if spot is None:
         return "벽 두께: 1.2mm보다 얇은 곳을 찾지 못했습니다."
-    return f"벽 두께: 약 {wall:.1f}mm인 곳이 있습니다(1.2mm 이상 권장)."
+    points = [f[i:i + 3] for f in read_stl(stl) for i in (3, 6, 9)]
+    low, high = [min(c) for c in zip(*points)], [max(c) for c in zip(*points)]
+    at = ", ".join(f"{v:.1f}" for v in spot[1])
+    return (f"벽 두께: 약 {spot[0]:.1f}mm인 곳이 있습니다(1.2mm 이상 권장). "
+            f"가장 얇은 자리: {place_word(spot[1], low, high)} (x, y, z = {at}).")
 
 
 def cmd_check(name, *printer):
@@ -1180,13 +1211,26 @@ def cmd_order(name, count="1", material="PLA", color="", *_):
     files = [f for f in ("model.stl", "model.3mf", "model.step", "도면.svg", "도면_KS.svg", "도면_실제크기.svg", "치수도면.svg", "도면.dxf", "배치도.svg", "배치도.dxf", "시험조각.stl")
              if (out / f).exists()]
     files += sorted(f.name for f in out.glob("*.stl") if f.name.startswith(("부품_", "조각_", "핀")))
-    sheet += f"첨부: {', '.join(files)}\n"
+    laid = None
+    with contextlib.suppress(Exception):  # 바닥에 눕힌 그대로 뽑으면 되는 파일(방향을 업체가 다시 고르지 않게)
+        o = __import__("명령_출력")
+        tris = o.삼각형읽기(out / "model.stl")
+        best = o._추천(o.방향평가(tris), info.get("힘방향", ""))
+        if not o._힘필요(info) and best["방향"] != "-Z":
+            with tempfile.TemporaryDirectory() as tmp:
+                o.바이너리쓰기(o.눕히기(tris, best["방향"]), Path(tmp) / "laid.stl")
+                laid = (Path(tmp) / "laid.stl").read_bytes()
+    if laid:
+        sheet += "출력용_눕힘.stl: 위 출력 방향대로 바닥에 눕혀 둔 파일입니다. 돌리지 말고 그대로 뽑으시면 됩니다(크기·모양은 model.stl과 같음, 둘 중 하나만 출력).\n"
+    sheet += f"첨부: {', '.join(files + (['출력용_눕힘.stl'] if laid else []))}\n"
     if "시험조각.stl" in files:
         sheet += "요청: 시험조각.stl을 먼저 1개 뽑아 맞는지 확인한 뒤 본품을 진행해 주세요.\n"
     target = path / f"주문_{name}_{info['버전']}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for f in files:
             z.write(out / f, f)
+        if laid:
+            z.writestr("출력용_눕힘.stl", laid)
         z.writestr("견적요청서.txt", sheet)
     note(path, f"{info['버전']} 주문 묶음 생성")
     print(f"{target}\n자동으로 발송되지 않으니 업체에 직접 보내세요. 업체 목록: vendors.json")
