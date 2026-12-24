@@ -2175,6 +2175,59 @@ def cmd_frames(초="", fps="30", *_):
     print("가변 프레임·드롭프레임(29.97) 영상은 실제와 조금 다를 수 있습니다. " + REF)
 
 
+# ------------------------------------------------------------------ 건축 마감·기초 물량
+def cmd_mortar(면적="", 두께mm="", *_):
+    """mortar 20 20 — 미장·바닥 모르타르 물량(1:3 기준 어림)."""
+    a, t = _num(면적), _num(두께mm)
+    if not a or not t or a <= 0 or t <= 0:
+        return print("쓰는 법: mortar 면적㎡ 두께mm   예: mortar 20 20")
+    v = a * t / 1000
+    vl = v * 1.1
+    kg = vl * 500
+    print(f"모르타르 약 {v:.2f}㎥ (손실 10% 포함 {vl:.2f}㎥): 시멘트 약 {kg:.0f}kg (40kg 포대 {math.ceil(kg / 40)}포), 모래 약 {vl * 1.1:.2f}㎥")
+    print("1:3 배합 어림(시멘트 약 500kg/㎥)이라 배합·현장 조건에 따라 다릅니다. 품셈은 현행 기준 확인. " + REF)
+
+
+def cmd_gravel(면적="", 두께mm="", 밀도="1.6", *_):
+    """gravel 10 100 1.6 — 자갈·골재 깔기 부피와 무게(톤)."""
+    a, t, d = _num(면적), _num(두께mm), _num(밀도)
+    if not a or not t or not d or min(a, t, d) <= 0:
+        return print("쓰는 법: gravel 면적㎡ 두께mm [밀도 t/㎥]   예: gravel 10 100 1.6")
+    v = a * t / 1000
+    print(f"부피 {v:.2f}㎥, 무게 약 {v * d:.2f}톤 (다짐·손실 20% 더하면 {v * 1.2:.2f}㎥ / {v * 1.2 * d:.2f}톤)")
+    print("골재 종류에 따라 밀도가 1.4~1.8t/㎥로 다릅니다. " + REF)
+
+
+def cmd_footing(길이m="", 폭m="", 높이m="", *_):
+    """footing 20 0.6 0.4 — 줄기초 콘크리트 물량."""
+    L, w, h = _num(길이m), _num(폭m), _num(높이m)
+    if not L or not w or not h or min(L, w, h) <= 0:
+        return print("쓰는 법: footing 길이m 폭m 높이m   예: footing 20 0.6 0.4")
+    v = L * w * h
+    print(f"콘크리트 {v:.2f}㎥ (할증 5% 포함 {v * 1.05:.2f}㎥), 레미콘 1대 6㎥ 기준 약 {v * 1.05 / 6:.1f}대")
+    print("철근·거푸집은 별도입니다. 기초 크기·깊이는 구조 설계와 지반 조건에 따릅니다. " + REF)
+
+
+def cmd_slab(두께mm="", *_):
+    """slab 150 — 철근콘크리트 슬래브 자중(고정하중)."""
+    t = _num(두께mm)
+    if not t or t <= 0:
+        return print("쓰는 법: slab 두께mm   예: slab 150")
+    kn = 24 * t / 1000
+    print(f"두께 {t:g}mm 철근콘크리트: 자중 약 {kn:.2f}kN/㎡ (약 {kn * 101.97:.0f}kgf/㎡)")
+    print("철근콘크리트 단위 중량 24kN/㎥ 기준입니다. 마감·활하중·구조 검토는 구조기술사 영역입니다. " + REF)
+
+
+def cmd_insul(두께mm="", 열전도율="0.035", *_):
+    """insul 100 0.035 — 단열재 한 겹의 열저항 R과 U값."""
+    t, k = _num(두께mm), _num(열전도율)
+    if not t or not k or t <= 0 or k <= 0:
+        return print("쓰는 법: insul 두께mm 열전도율W/mK   예: insul 100 0.035")
+    R = t / 1000 / k
+    print(f"두께 {t:g}mm, 열전도율 {k:g}: R {R:.2f}㎡K/W, 이 층만의 U {1 / R:.2f}W/㎡K")
+    print("벽 전체 U값은 다른 층·표면 열저항을 합해야 합니다(heatloss 참고). 단열 기준은 현행 건축물 에너지 기준 확인. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2327,6 +2380,11 @@ def 자체시험():
         cmd_throw("3","1.5")
         cmd_throw("w2","1.5")
         cmd_frames("90","30")
+        cmd_mortar("20","20")
+        cmd_gravel("10","100","1.6")
+        cmd_footing("20","0.6","0.4")
+        cmd_slab("150")
+        cmd_insul("100","0.035")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2468,4 +2526,9 @@ def 자체시험():
     assert '화면 폭 약 2.00m' in text, 'throw이 다릅니다'
     assert '투사 거리 약 3.00m' in text, 'throw2이 다릅니다'
     assert '= 2700프레임' in text, 'frames이 다릅니다'
+    assert '(40kg 포대 6포)' in text, 'mortar이 다릅니다'
+    assert '부피 1.00㎥, 무게 약 1.60톤' in text, 'gravel이 다릅니다'
+    assert '콘크리트 4.80㎥ (할증 5% 포함 5.04㎥)' in text, 'footing이 다릅니다'
+    assert '자중 약 3.60kN/㎡' in text, 'slab이 다릅니다'
+    assert 'R 2.86㎡K/W' in text, 'insul이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
