@@ -1,6 +1,7 @@
 """캐드 쓰는 사람이 자주 찾는 계산·검사 명령: props(무게·무게중심), section(단면도), interfere(간섭 검사),
 fit(끼워맞춤 H7/g6), stack(공차 쌓기), gear(기어 치수), unit(단위 바꾸기), measure(구멍 사이 거리),
-bolt(나사 구멍 치수), grid(격자 구멍), pcd(원형 구멍), cutlist(판재 재단), expand(열팽창·수축), bend(판금 전개), stock(소재 무게), taper(테이퍼).
+bolt(나사 구멍 치수), grid(격자 구멍), pcd(원형 구멍), cutlist(판재 재단), expand(열팽창·수축), bend(판금 전개), stock(소재 무게), taper(테이퍼),
+matcompare(재료별 무게), inertia(단면 2차모멘트), slope(경사), arc(원호), spring(스프링 상수), torque(조임 토크), polyarea(꼭짓점 넓이).
 모두 참고용. 새 패키지 없이 build123d·표준 라이브러리만 쓴다. kcad는 함수 안에서 늦게 불러온다.
 """
 import json
@@ -527,6 +528,120 @@ def cmd_taper(*값):
     print("출력 때 45° 넘게 벌어지는 면은 받침이 필요합니다. " + REF)
 
 
+# ------------------------------------------------------------------ matcompare
+def cmd_matcompare(이름="", *_):
+    """matcompare 이름 — 같은 모양을 여러 재료로 만들면 무게가 얼마인지 한 번에."""
+    if not 이름:
+        return print("쓰는 법: matcompare 이름   예: matcompare 상자")
+    got = _step(이름)
+    if not got:
+        return
+    v = got[2].volume / 1000
+    print(f"{이름} 부피 {v:.2f} cm³ (속이 꽉 찬 것으로 계산)")
+    for m, r in sorted(DENSITY.items(), key=lambda x: x[1]):
+        print(f"- {m:<6} {v * r:9.1f} g")
+    print(REF)
+
+
+# ------------------------------------------------------------------ inertia
+def cmd_inertia(종류="", *값):
+    """inertia 사각|원|파이프|각파이프 치수… — 단면적·단면 2차모멘트·단면계수(휨 계산용)."""
+    try:
+        v = [float(x) for x in 값]
+    except ValueError:
+        v = []
+    f = {"사각": (2, "가로 높이", lambda b, h: (b * h, b * h ** 3 / 12, h / 2)),
+         "원": (1, "지름", lambda d: (math.pi * d * d / 4, math.pi * d ** 4 / 64, d / 2)),
+         "파이프": (2, "바깥지름 안지름", lambda D, d: (math.pi * (D * D - d * d) / 4, math.pi * (D ** 4 - d ** 4) / 64, D / 2)),
+         "각파이프": (3, "가로 높이 두께", lambda b, h, t: (b * h - (b - 2 * t) * (h - 2 * t), (b * h ** 3 - (b - 2 * t) * (h - 2 * t) ** 3) / 12, h / 2))}
+    if 종류 not in f or len(v) != f[종류][0]:
+        return print("쓰는 법: inertia 종류 치수… (mm, 사각은 높이가 힘을 받는 방향)\n  inertia 사각 20 5\n  inertia 원 10\n  inertia 파이프 30 26\n  inertia 각파이프 40 20 2")
+    A, I, c = f[종류][2](*v)
+    print(f"{종류} {' × '.join(f'{x:g}' for x in v)}mm ({f[종류][1]})")
+    print(f"- 단면적 {A:.1f} mm²")
+    print(f"- 단면 2차모멘트 I = {I:.1f} mm⁴ (클수록 안 휨. 높이가 2배면 8배)")
+    print(f"- 단면계수 Z = {I / c:.1f} mm³")
+    print("처짐·여유는 model.py의 ARM과 calc 명령이 계산합니다. " + REF)
+
+
+# ------------------------------------------------------------------ slope
+def cmd_slope(높이="", 길이="", *_):
+    """slope 높이 수평길이 — 경사(각도·퍼센트·1:n)."""
+    h, l = _num(높이), _num(길이)
+    if h is None or l is None or l == 0:
+        return print("쓰는 법: slope 높이 수평길이   예: slope 150 1800   (같은 단위면 됩니다)")
+    print(f"경사 {math.degrees(math.atan(h / l)):.2f}°, {h / l * 100:.1f}%, 1:{l / h:.1f}" if h else "높이가 0이라 평평합니다.")
+    print("경사로·계단·지붕 기준은 법령마다 다르니 해당 조문을 확인하세요. 3D 출력은 수평에서 45° 넘게 기운 아래면에 받침이 필요합니다. " + REF)
+
+
+# ------------------------------------------------------------------ arc
+def cmd_arc(*값):
+    """arc 반지름 현길이 — 원호의 중심각·호 길이·높이(활꼴)."""
+    try:
+        r, c = (float(x) for x in 값[:2])
+    except ValueError:
+        r = None
+    if r is None or len(값) < 2 or r <= 0 or c <= 0 or c > 2 * r:
+        return print("쓰는 법: arc 반지름 현길이   예: arc 50 80   (현 = 호의 양 끝을 잇는 직선, 지름보다 짧아야 함)")
+    th = 2 * math.asin(c / (2 * r))
+    print(f"중심각 {math.degrees(th):.2f}°, 호 길이 {r * th:.2f}mm, 현 {c:g}mm")
+    print(f"활꼴 높이(현에서 호 꼭대기까지) {r - math.sqrt(r * r - c * c / 4):.2f}mm")
+    print(REF)
+
+
+# ------------------------------------------------------------------ spring
+def cmd_spring(선지름="", 평균지름="", 감김수="", 재료="강철", *_):
+    """spring 선지름 평균지름 유효감김수 [재료] — 코일 스프링 상수 어림."""
+    d, D, n = _num(선지름), _num(평균지름), _num(감김수)
+    G = {"강철": 79300, "스테인리스": 69000, "황동": 39000, "구리": 44000}.get(재료)
+    if None in (d, D, n) or G is None or d <= 0 or n <= 0:
+        return print("쓰는 법: spring 선지름 평균지름 유효감김수 [강철|스테인리스|황동|구리]   예: spring 1 10 8   (mm)")
+    k = G * d ** 4 / (8 * D ** 3 * n)
+    print(f"스프링 상수 k = {k:.3f} N/mm (1mm 누를 때 {k:.2f}N ≈ {k / 9.81 * 1000:.0f}g힘), 전단탄성계수 {G} MPa 가정")
+    print(f"스프링 지수 D/d = {D / d:.1f} ({'보통 4~12가 만들기 좋음' if 4 <= D / d <= 12 else '범위 밖이라 감기 어렵거나 약함'})")
+    print("압축 코일 스프링 기본식입니다. 한계 하중·피로는 계산하지 않습니다. 3D 출력 플라스틱 스프링은 값이 크게 다릅니다. " + REF)
+
+
+# ------------------------------------------------------------------ torque
+AS = {"M3": 5.03, "M4": 8.78, "M5": 14.2, "M6": 20.1, "M8": 36.6, "M10": 58.0, "M12": 84.3, "M16": 157.0}  # 유효 단면적 mm²
+PROOF = {"4.8": 310, "8.8": 580, "10.9": 830, "12.9": 970}  # 보증 응력 MPa
+
+
+def cmd_torque(나사="", 등급="8.8", *_):
+    """torque M6 [8.8] — 강철 볼트 조임 토크 어림(축력 = 보증하중의 75%, 나사 마찰 K=0.2)."""
+    key = 나사.upper()
+    if key not in AS or 등급 not in PROOF:
+        return print("쓰는 법: torque 나사 [등급]   예: torque M6 8.8   (나사: " + " ".join(AS) + " / 등급: " + " ".join(PROOF) + ")")
+    d = float(key[1:])
+    F = 0.75 * PROOF[등급] * AS[key]
+    T = 0.2 * d * F / 1000
+    print(f"{key} 강도 {등급}: 조임 힘(축력) 약 {F / 1000:.2f} kN, 조임 토크 약 {T:.1f} N·m ({T * 10.2:.0f} kgf·cm)")
+    print("윤활·도금·재질에 따라 ±30% 이상 달라집니다. 플라스틱·알루미늄에 박은 나사는 이 값으로 조이면 나사산이 뭉개지니 훨씬 약하게. " + REF)
+
+
+# ------------------------------------------------------------------ polyarea
+def cmd_polyarea(*점):
+    """polyarea x,y x,y x,y … — 꼭짓점 좌표로 넓이·둘레·무게중심(대지·판 모양)."""
+    try:
+        pts = [tuple(float(t) for t in p.split(",")) for p in 점]
+        assert len(pts) >= 3 and all(len(p) == 2 for p in pts)
+    except (ValueError, AssertionError):
+        return print("쓰는 법: polyarea x,y x,y x,y …   예: polyarea 0,0 10,0 10,5 0,5   (꼭짓점을 순서대로, 단위는 아무거나)")
+    a = cx = cy = per = 0.0
+    for i, (x1, y1) in enumerate(pts):
+        x2, y2 = pts[(i + 1) % len(pts)]
+        cr = x1 * y2 - x2 * y1
+        a += cr
+        cx += (x1 + x2) * cr
+        cy += (y1 + y2) * cr
+        per += math.hypot(x2 - x1, y2 - y1)
+    area = a / 2
+    if area == 0:
+        return print("점이 한 줄로 놓여 넓이가 0입니다.")
+    print(f"꼭짓점 {len(pts)}개, 넓이 {abs(area):g}, 둘레 {per:.3f}, 무게중심 ({cx / (6 * area):.3f}, {cy / (6 * area):.3f})")
+    print("m 좌표면 ㎡, 평으로는 unit 명령(`unit 값 ㎡`)을 쓰세요. 선이 서로 꼬이면 값이 틀립니다. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -544,6 +659,12 @@ def 자체시험():
         cmd_taper("20", "10", "50")
         cmd_expand("200", "PLA", "40")
         cmd_bolt("M4")
+        cmd_inertia("사각", "20", "5")
+        cmd_slope("150", "1800")
+        cmd_arc("50", "80")
+        cmd_spring("1", "10", "8")
+        cmd_torque("M6")
+        cmd_polyarea("0,0", "10,0", "10,5", "0,5")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -555,4 +676,8 @@ def 자체시험():
     assert "굽힘 공제(BD) 3.8" in text, "bend 공제가 다릅니다"
     assert "무게 2466." in text, "stock 봉 무게가 다릅니다"
     assert "Ø4.5" in text, "bolt M4 값이 다릅니다"
+    assert "I = 208.3" in text, "inertia 사각이 다릅니다"
+    assert "4.76°" in text, "slope가 다릅니다"
+    assert "넓이 50," in text, "polyarea가 다릅니다"
+    assert "k = 1.239" in text, "spring이 다릅니다: " + text
     print("캐드 계산 명령 시험: 통과")
