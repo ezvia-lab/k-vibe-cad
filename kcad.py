@@ -1104,6 +1104,10 @@ def cmd_check(name, *printer):
         found += __import__("명령_인쇄성").줄들(done[-1] / "model.stl")  # 닫힌 모양·바닥 닿는 면·공중 평면
     except Exception as e:  # 보강 점검이 막혀도 기본 점검은 그대로 낸다
         found.append(f"출력 가능성 보강 점검을 건너뛰었습니다({type(e).__name__}).")
+    try:
+        found += __import__("명령_인쇄성").크기_일치(done[-1] / "model.py", size)  # 말한 크기와 실제 크기
+    except Exception:
+        pass
     print(f"{done[-1].name} 점검 ({' x '.join(map(str, size))} mm)")
     print("\n".join("- " + t for t in found))
     print("재료 안내")

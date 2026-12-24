@@ -112,6 +112,33 @@ def 줄들(stl):
     return out
 
 
+def 크기_일치(model_py, size):
+    """model.py의 원하는크기 = (가로, 세로, 높이)(mm)를 글자만 읽어 실제 크기와 견준다. 없으면 빈 목록."""
+    import ast
+    try:
+        tree = ast.parse(Path(model_py).read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    want = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "원하는크기" for t in node.targets):
+            try:
+                want = ast.literal_eval(node.value)
+            except Exception:
+                return ["요청 크기 확인: 원하는크기를 읽지 못했습니다((가로, 세로, 높이) 숫자로 적어 주세요)."]
+    if not want:
+        return []
+    if not (isinstance(want, (list, tuple)) and len(want) == 3 and all(isinstance(v, (int, float)) for v in want)):
+        return ["요청 크기 확인: 원하는크기는 (가로, 세로, 높이) 숫자 3개여야 합니다."]
+    gap = [abs(a - b) for a, b in zip(sorted(want), sorted(size))]
+    ok = all(g <= max(1.0, 0.01 * w) for g, w in zip(gap, sorted(want)))
+    txt = "×".join(f"{v:g}" for v in sorted(want)) + "mm"
+    now = "×".join(f"{v:.1f}" for v in sorted(size)) + "mm"
+    if ok:
+        return [f"요청 크기 확인: 요청 {txt}와 실제 {now}가 맞습니다(방향은 달라도 크기 순서로 견줌, 오차 1mm 또는 1%)."]
+    return [f"요청 크기 확인: 요청 {txt}인데 실제는 {now}입니다. 말한 크기와 다르니 model.py를 고쳐 다시 build 하세요(참고용)."]
+
+
 def 자체시험():
     import tempfile
 
@@ -139,4 +166,9 @@ def 자체시험():
         assert "공중에 뜬" in "\n".join(줄들(임시 / "d.stl"))
         쓰기(임시 / "e.stl", 상자(0, 0, 0, 200, 20, 3))
         assert "큰 평평한 바닥" in "\n".join(줄들(임시 / "e.stl"))
+        (임시 / "m.py").write_text("원하는크기 = (80, 50, 30)\n", encoding="utf-8")
+        assert "맞습니다" in 크기_일치(임시 / "m.py", (30, 80, 50.4))[0]
+        assert "다릅니다" in 크기_일치(임시 / "m.py", (30, 80, 60))[0] or "다르니" in 크기_일치(임시 / "m.py", (30, 80, 60))[0]
+        (임시 / "n.py").write_text("x = 1\n", encoding="utf-8")
+        assert 크기_일치(임시 / "n.py", (1, 2, 3)) == []
     print("OK 출력 가능성 보강 점검: 통과")
