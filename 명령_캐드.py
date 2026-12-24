@@ -1484,6 +1484,57 @@ def cmd_divide(길이="", 개수="", 끝포함="", *_):
     print("구멍·못 위치를 잡을 때는 가장자리 여유를 따로 두세요. " + REF)
 
 
+# ------------------------------------------------------------------ 열·조명·낙하
+def cmd_heatloss(면적="", U값="", 온도차="", *_):
+    """heatloss 10 1.0 20 — 벽·창 면적(㎡)·열관류율 U(W/㎡K)·온도차(K)로 열손실(W)."""
+    A, U, dT = _num(면적), _num(U값), _num(온도차)
+    if not A or not U or not dT or min(A, U, dT) <= 0:
+        return print("쓰는 법: heatloss 면적㎡ U값(W/㎡K) 온도차K   예: heatloss 10 1.0 20")
+    q = A * U * dT
+    print(f"{A:g}㎡ × U {U:g} × ΔT {dT:g}K = 열손실 약 {q:.0f}W (하루 {q * 24 / 1000:.1f}kWh)")
+    print("환기·열교·틈새 손실은 포함하지 않았습니다. 지역별 단열 기준·U값은 현행 기준과 제품 시험성적서 확인. " + REF)
+
+
+def cmd_lux(광속lm="", 면적="", *_):
+    """lux 3000 10 — 전체 광속(lm)과 면적(㎡)으로 평균 조도(lx)."""
+    lm, A = _num(광속lm), _num(면적)
+    if not lm or not A or lm <= 0 or A <= 0:
+        return print("쓰는 법: lux 광속lm 면적㎡   예: lux 3000 10")
+    print(f"{lm:g}lm ÷ {A:g}㎡ = 평균 약 {lm / A:.0f}lx (이용률 1.0 가정, 실제는 더 낮음)")
+    print("작업 종류별 권장 조도는 현행 조도 기준 확인. " + REF)
+
+
+def cmd_lights(면적="", 목표lux="", 램프lm="", 이용률="0.6", *_):
+    """lights 20 300 800 0.6 — 목표 조도에 필요한 램프 개수."""
+    A, E, lm, u = _num(면적), _num(목표lux), _num(램프lm), _num(이용률)
+    if not A or not E or not lm or not u or min(A, E, lm, u) <= 0:
+        return print("쓰는 법: lights 면적㎡ 목표lx 램프1개lm [이용률]   예: lights 20 300 800 0.6")
+    n = A * E / (lm * u)
+    print(f"{A:g}㎡ × {E:g}lx ÷ ({lm:g}lm × 이용률 {u:g}) = {n:.1f} → {math.ceil(n)}개")
+    print("이용률은 방 모양·반사율·높이에 따라 달라지는 가정값(흔히 0.4~0.7)입니다. 배치는 균등하게 나누세요(divide). " + REF)
+
+
+def cmd_heat(물L="", 온도차="", 전력W="", *_):
+    """heat 10 40 2000 — 물 L를 온도차만큼 데우는 시간."""
+    m, dT, P = _num(물L), _num(온도차), _num(전력W)
+    if not m or not dT or not P or min(m, dT, P) <= 0:
+        return print("쓰는 법: heat 물L 온도차℃ 전력W   예: heat 10 40 2000")
+    Q = m * 4.186 * dT * 1000
+    t = Q / P
+    print(f"물 {m:g}L를 {dT:g}℃ 올리는 열 {Q / 1000:.0f}kJ, {P:g}W로 약 {t / 60:.1f}분 ({t:.0f}초)")
+    print("열손실·용기 열용량을 빼고 이상값으로 계산했으니 실제는 더 걸립니다. " + REF)
+
+
+def cmd_drop(높이m="", *_):
+    """drop 1 — 높이에서 떨어질 때 바닥 도달 속도·시간(공기저항 무시)."""
+    h = _num(높이m)
+    if not h or h <= 0:
+        return print("쓰는 법: drop 높이m   예: drop 1")
+    v = math.sqrt(2 * 9.80665 * h)
+    print(f"{h:g}m 낙하: 바닥 도달 속도 약 {v:.2f}m/s ({v * 3.6:.1f}km/h), 시간 약 {v / 9.80665:.2f}초")
+    print("충격 하중은 멈추는 거리에 따라 크게 달라집니다(짧게 멈출수록 큼). 낙하 시험은 별도로 하세요. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1573,6 +1624,11 @@ def 자체시험():
         cmd_diag("3000","4000")
         cmd_circle("100")
         cmd_divide("1000","7")
+        cmd_heatloss("10","1.0","20")
+        cmd_lux("3000","10")
+        cmd_lights("20","300","800","0.6")
+        cmd_heat("10","40","2000")
+        cmd_drop("1")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1650,4 +1706,9 @@ def 자체시험():
     assert '대각선 5000.00' in text, 'diag이 다릅니다'
     assert '둘레 314.16, 넓이 7853.98' in text, 'circle이 다릅니다'
     assert '7등분: 간격 142.857' in text, 'divide이 다릅니다'
+    assert '열손실 약 200W' in text, 'heatloss이 다릅니다'
+    assert '평균 약 300lx' in text, 'lux이 다릅니다'
+    assert '= 12.5 → 13개' in text, 'lights이 다릅니다'
+    assert '약 14.0분' in text, 'heat이 다릅니다'
+    assert '약 4.43m/s' in text, 'drop이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
