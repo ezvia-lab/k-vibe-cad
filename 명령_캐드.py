@@ -1947,6 +1947,62 @@ def cmd_wavelen(주파수GHz="", *_):
     print("실제 안테나는 도체·유전체 영향으로 짧아집니다. 전파법 적합 인증이 필요한 제품은 별도 확인. " + REF)
 
 
+# ------------------------------------------------------------------ 변환·에너지
+def cmd_temp(값="", 단위="C", *_):
+    """temp 100 C — 섭씨·화씨·켈빈 변환."""
+    v = _num(값)
+    u = str(단위).upper().replace("℃", "C").replace("℉", "F")
+    if v is None or u not in ("C", "F", "K"):
+        return print("쓰는 법: temp 값 C|F|K   예: temp 200 C")
+    c = v if u == "C" else (v - 32) * 5 / 9 if u == "F" else v - 273.15
+    print(f"{c:.1f}℃ = {c * 9 / 5 + 32:.1f}℉ = {c + 273.15:.1f}K")
+    print("3D 프린트 노즐·베드 온도는 재료 사양서 기준을 따르세요. " + REF)
+
+
+def cmd_press(값="", 단위="bar", *_):
+    """press 6 bar — 압력 단위 변환(bar·MPa·kPa·psi·kgf/cm²)."""
+    v = _num(값)
+    f = {"bar": 1e5, "mpa": 1e6, "kpa": 1e3, "pa": 1.0, "psi": 6894.757, "kgf": 98066.5, "atm": 101325.0}
+    u = str(단위).lower().replace("kgf/cm²", "kgf").replace("kgf/cm2", "kgf")
+    if v is None or u not in f:
+        return print("쓰는 법: press 값 bar|MPa|kPa|Pa|psi|kgf|atm   예: press 6 bar")
+    pa = v * f[u]
+    print(f"{v:g}{단위} = {pa / 1e5:.4g}bar = {pa / 1e6:.4g}MPa = {pa / 1e3:.4g}kPa = {pa / 6894.757:.4g}psi = {pa / 98066.5:.4g}kgf/cm²")
+    print("게이지 압력과 절대 압력을 구분하세요. 압력 용기·배관은 법정 검사 기준을 확인. " + REF)
+
+
+def cmd_kwh(전력W="", 시간="", *_):
+    """kwh 1500 3.5 — 전력(W)과 사용 시간(h)으로 전력량(kWh)."""
+    w, h = _num(전력W), _num(시간)
+    if not w or not h or w <= 0 or h <= 0:
+        return print("쓰는 법: kwh 전력W 시간h   예: kwh 1500 3.5")
+    e = w * h / 1000
+    print(f"{w:g}W × {h:g}시간 = {e:.3f}kWh ({e * 3.6:.2f}MJ), 한 달 30일 매일 쓰면 {e * 30:.1f}kWh")
+    print("금액은 요금제·누진·시간대에 따라 달라 어림하지 않습니다. 정격 소비 전력 기준 계산입니다. " + REF)
+
+
+def cmd_aircon(평수="", *_):
+    """aircon 15 — 방 평수로 냉방 능력 어림(흔한 기준 약 평당 500~600W)."""
+    p = _num(평수)
+    if not p or p <= 0:
+        return print("쓰는 법: aircon 평수   예: aircon 15")
+    lo, hi = p * 450, p * 650
+    print(f"{p:g}평: 냉방 능력 약 {lo:.0f}~{hi:.0f}W (약 {lo * 3.412:.0f}~{hi * 3.412:.0f}BTU/h) 이상 권장")
+    print("단열·향·햇빛·사람 수·천장 높이에 따라 크게 달라지는 대략 값입니다. 설치 기준은 제조사·설비 전문가 확인. " + REF)
+
+
+def cmd_kmh(값="", 단위="kmh", *_):
+    """kmh 100 kmh — 속도 변환(km/h·m/s·mph·노트)."""
+    v = _num(값)
+    f = {"kmh": 1 / 3.6, "ms": 1.0, "mph": 0.44704, "knot": 0.514444, "kt": 0.514444}
+    u = str(단위).lower().replace("km/h", "kmh").replace("m/s", "ms")
+    if v is None or u not in f:
+        return print("쓰는 법: kmh 값 kmh|ms|mph|knot   예: kmh 100 kmh")
+    ms = v * f[u]
+    print(f"{v:g}{단위} = {ms * 3.6:.2f}km/h = {ms:.3f}m/s = {ms / 0.44704:.2f}mph = {ms / 0.514444:.2f}노트")
+    print("이송 속도는 mm/분, 컨베이어는 m/분이라 단위를 맞춰 보세요(m/분 = m/s × 60). " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -2078,6 +2134,11 @@ def 자체시험():
         cmd_cctv("16","4","30")
         cmd_poe("6.5","12.95","15.4")
         cmd_wavelen("2.4")
+        cmd_temp("200","C")
+        cmd_press("6","bar")
+        cmd_kwh("1500","3.5")
+        cmd_aircon("15")
+        cmd_kmh("100","kmh")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2197,4 +2258,9 @@ def 자체시험():
     assert '≈ 20.74TB' in text, 'cctv이 다릅니다'
     assert '합계 34.85W' in text, 'poe이 다릅니다'
     assert '파장 124.9mm' in text, 'wavelen이 다릅니다'
+    assert '200.0℃ = 392.0℉ = 473.1K' in text, 'temp이 다릅니다'
+    assert '87.02psi' in text, 'press이 다릅니다'
+    assert '= 5.250kWh' in text, 'kwh이 다릅니다'
+    assert '냉방 능력 약 6750~9750W' in text, 'aircon이 다릅니다'
+    assert '27.778m/s' in text, 'kmh이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
