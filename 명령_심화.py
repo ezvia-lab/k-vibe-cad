@@ -205,7 +205,7 @@ def cmd_hollow(name="", *말들):
     """hollow 이름 두께=2 [물빠짐=3] | 빼기 — 속을 비워 재료를 아낀다."""
     if not name:
         return print("쓰는 법: hollow 이름 두께=2 [물빠짐=3]  (물빠짐=0이면 구멍 없이) / hollow 이름 빼기")
-    if 말들 == ("빼기",):
+    if 말들 in (("빼기",), ("끄기",)):
         return _덧붙여짓기(name, 뺄="속비우기")
     일 = {"일": "속비우기", "두께": 2, "물빠짐": 3}
     for 말 in 말들:
@@ -471,7 +471,11 @@ def cmd_whatfits(무엇="", *_):
     if 지름들 is None:
         from 명령_건축 import holes_of
         path = kcad.project(무엇)
-        구멍들 = holes_of(runpy.run_path(str(path / "model.py"))["build"]())
+        import 명령_그물 as 그물
+        if 그물.그물인가(path):  # 받은 삼각형 파일
+            구멍들 = [("받은 모양", h[1]) for h in 그물.구멍찾기(그물.그물모양(path)[0])]
+        else:
+            구멍들 = holes_of(runpy.run_path(str(path / "model.py"))["build"]())
         if not 구멍들:
             return print("둥근 구멍을 찾지 못했습니다(비스듬한 구멍과 STL 파일의 구멍은 찾지 못합니다).")
         지름들 = 수정._세기(구멍들)
@@ -482,3 +486,19 @@ def cmd_whatfits(무엇="", *_):
               f"꼭 맞는 규격 나사가 없습니다. 가장 가까운 것은 {가까운[1]}"
               + (f" → holes {무엇} 지름{d:g} 지름={가까운[2]:g}" if 개수 and 가까운[0] < 2 else "")))
     print("3D 출력 구멍은 보통 0.1~0.4mm 작게 나옵니다. 꼭 맞아야 하면 시험 조각부터 뽑으세요.")
+
+
+def 자체시험():
+    """구멍 있는 상자를 비우고·뚫고·잘라 부피가 맞는지 본다."""
+    import math
+    import 도우미
+    from build123d import Box, Cylinder
+    상자 = Box(60, 40, 30) - Cylinder(4, 30)
+    뚫음 = 도우미.새구멍(상자, "위", 5, 10, (15, 0))
+    assert abs(상자.volume - 뚫음.volume - math.pi * 6.25 * 10) < 1, "새 구멍 부피가 다릅니다"
+    잘림 = 도우미.면깎기(상자, "위", 5)
+    assert abs(잘림.volume - 상자.volume * 25 / 30) < 1, "면 깎기 부피가 다릅니다"
+    빈것 = 도우미.속비우기(상자, 2, 3)
+    assert 빈것.is_valid and 빈것.volume < 상자.volume * 0.5, "구멍 있는 모양의 속이 비지 않습니다"
+    assert 도우미.깎기(Box(10, 10, 10), 1).volume < 1000, "모서리 깎기가 안 됩니다"
+    assert any("M4" in 말 for 말 in 맞는나사(4.5)[0]), "4.5mm 구멍에 M4를 찾지 못했습니다"
