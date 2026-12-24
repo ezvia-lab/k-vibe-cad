@@ -950,12 +950,41 @@ def 모서리둥글게(모양, 어디="세로", 반지름=2):
     return 좋은
 
 
+def _구멍빼고속(모양, 두께):
+    """구멍을 막은 모양의 속을 구한 뒤 구멍 둘레에 벽을 남긴다. 안 되면 빈 목록."""
+    from 명령_건축 import holes_of
+    try:
+        구멍 = holes_of(모양)
+        if not 구멍:
+            return []
+        막음 = 구멍고치기(모양, [{"면": h[0], "자리": (h[2], h[3]), "지름": h[1], "새지름": 0} for h in 구멍])
+        속 = offset(막음, amount=-두께)
+        살 = 막음 - 모양  # 구멍 자리
+        for s in 살.solids():
+            b = s.bounding_box()
+            for f in s.faces():
+                if f.geom_type != GeomType.CYLINDER:
+                    continue
+                a = f.axis_of_rotation
+                끝 = [(Vector(*p) - a.position).dot(a.direction) for p in
+                     [(x, y, z) for x in (b.min.X, b.max.X) for y in (b.min.Y, b.max.Y) for z in (b.min.Z, b.max.Z)]]
+                낮, 높 = min(끝) - 두께, max(끝) + 두께
+                속 = 속 - Plane(origin=a.position + a.direction * ((낮 + 높) / 2), z_dir=a.direction) * Cylinder(f.radius + 두께, 높 - 낮)
+                break
+        return [s for s in 속.solids() if s.volume > 1]
+    except Exception:
+        return []
+
+
 def 속비우기(모양, 두께=2, 물빠짐=3):
     """겉모양은 두고 속을 비운다. 물빠짐은 바닥 구멍 지름(0이면 없음). 안 되면 ValueError."""
     try:
         속 = [s for s in offset(모양, amount=-두께).solids() if s.volume > 1]
     except Exception:
         속 = []
+    속2 = _구멍빼고속(모양, 두께)  # 구멍이 있으면 앞의 계산이 속 일부를 빠뜨리는 일이 있어 더 많이 비는 쪽을 쓴다
+    if sum(s.volume for s in 속2) > 1.02 * sum(s.volume for s in 속):
+        속 = 속2
     if not 속:
         raise ValueError(f"벽 {두께:g}mm를 남기면 비울 속이 없습니다. 더 얇게(1.2mm 이상) 하거나 그대로 두세요.")
     결과 = 모양

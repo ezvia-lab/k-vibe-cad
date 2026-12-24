@@ -70,8 +70,14 @@ def _구멍키우기(path, 더):
         V = 그물.그물모양(path, source)[0]
         구멍 = [h for h in 그물.구멍찾기(V) if int(h.축) == 2]
         for h in 구멍:
-            V = 그물.구멍바꾸기(V, {"일": "구멍바꾸기", "축": 2, "자리": (float(h[2]), float(h[3])), "높이": [float(x) for x in h.높이],
-                                "지름": float(h[1]), "새지름": float(h[1]) + 더})
+            # 살을 깎지 않고 구멍 벽의 점만 바깥으로 민다(아주 조금 키우는 일이라 이음매가 벌어지지 않는다)
+            P = V.reshape(-1, 3).copy()
+            가운데 = np.array([float(h[2]), float(h[3])])
+            떨어짐 = P[:, :2] - 가운데
+            r, 반 = np.hypot(*떨어짐.T), float(h[1]) / 2
+            벽 = (abs(r - 반) < max(0.06, 반 * 0.02)) & (P[:, 2] > min(h.높이) - 0.05) & (P[:, 2] < max(h.높이) + 0.05)
+            P[벽, :2] = 가운데 + 떨어짐[벽] * ((반 + 더 / 2) / r[벽])[:, None]
+            V = P.reshape(V.shape)
         return V, len(구멍)
     import runpy
 
