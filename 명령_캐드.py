@@ -1184,6 +1184,1370 @@ def cmd_brick(면적="", 쌓기="0.5B", *_):
     print("㎡당 매수는 흔한 표준 품셈 값입니다. 현행 품셈·벽돌 규격 확인, 개구부는 빼세요. " + REF)
 
 
+# ------------------------------------------------------------------ 목공·설비·전기
+_WOOD = {"소나무": 500, "삼나무": 380, "참나무": 750, "합판": 600, "MDF": 750}
+
+
+def cmd_lumber(가로mm="", 세로mm="", 길이mm="", 수종="소나무", *_):
+    """lumber 90 90 3000 [수종] — 각재 부피·재(材) 수·대략 무게."""
+    a, b, L = _num(가로mm), _num(세로mm), _num(길이mm)
+    k = next((x for x in _WOOD if x.upper() == 수종.upper()), None)
+    if not a or not b or not L or a <= 0 or b <= 0 or L <= 0 or k is None:
+        return print("쓰는 법: lumber 가로mm 세로mm 길이mm [수종]   예: lumber 90 90 3000 소나무   (" + " ".join(_WOOD) + ")")
+    v = a * b * L / 1e9
+    jae = v / (0.0303 * 0.0303 * 3.636)
+    print(f"{a:g}×{b:g}×{L:g}mm: 부피 {v * 1000:.2f} L ({v:.4f} m³), 약 {jae:.1f}재(1재 = 1치×1치×12자), {k} 기준 약 {v * _WOOD[k]:.1f}kg")
+    print("수종·함수율에 따라 밀도가 달라 무게는 어림입니다. 실제 규격은 건조 후 치수가 약간 작아질 수 있어요(제재·대패 치수 차이 확인). " + REF)
+
+
+def cmd_flow(지름mm="", 유속="1.5", *_):
+    """flow 50 1.5 — 배관 안지름(mm)·유속(m/s)으로 유량(L/분)."""
+    d, v = _num(지름mm), _num(유속)
+    if not d or not v or d <= 0 or v <= 0:
+        return print("쓰는 법: flow 안지름mm [유속m/s]   예: flow 50 1.5   (급수는 보통 1~2 m/s)")
+    q = math.pi / 4 * (d / 1000) ** 2 * v
+    print(f"안지름 {d:g}mm, 유속 {v:g}m/s: 유량 약 {q * 60000:.1f} L/분 ({q * 3600:.2f} m³/시간)")
+    print("관 안지름은 호칭 지름과 달라요(재질·두께별 확인). 마찰 손실·수압·소음 검토는 설비 설계 기준을 확인하세요. " + REF)
+
+
+def cmd_wire(길이m="", 전류A="", 단면mm2="", 전압V="220", *_):
+    """wire 50 10 2.5 220 — 구리 전선 길이·전류·단면적으로 전압강하(단상 왕복)."""
+    L, I, A, V = _num(길이m), _num(전류A), _num(단면mm2), _num(전압V)
+    if not L or not I or not A or not V or min(L, I, A, V) <= 0:
+        return print("쓰는 법: wire 편도길이m 전류A 단면적mm² [전압V]   예: wire 50 10 2.5 220")
+    drop = 2 * L * I * 0.0175 / A
+    print(f"편도 {L:g}m, {I:g}A, {A:g}mm²: 전압강하 약 {drop:.1f}V ({drop / V * 100:.1f}%)")
+    print("일반적으로 몇 % 이내로 제한하는 기준이 있으나 용도별 기준은 현행 전기설비기준 확인. 허용 전류·차단기 선정은 전기 기술자 몫입니다. " + REF)
+
+
+def cmd_amps(전력W="", 전압V="220", *_):
+    """amps 2000 220 — 전력(W)·전압으로 전류(A)와 차단기 여유 어림."""
+    P, V = _num(전력W), _num(전압V)
+    if not P or not V or P <= 0 or V <= 0:
+        return print("쓰는 법: amps 전력W [전압V]   예: amps 2000 220")
+    I = P / V
+    print(f"{P:g}W ÷ {V:g}V = 약 {I:.1f}A (역률 1 가정, 모터·형광등 등은 더 큼)")
+    print(f"- 연속 사용이면 전류의 125% 안팎({I * 1.25:.1f}A)을 보고 차단기·전선을 고르는 방식이 흔합니다. 실제 선정은 전기 기술자 확인. " + REF)
+
+
+def cmd_roof(스팬m="", 구배="4", *_):
+    """roof 6 4 — 맞배 지붕 스팬(m)과 구배(10 수평당 N)로 높이·경사 길이·각도."""
+    S, n = _num(스팬m), _num(구배)
+    if not S or not n or S <= 0 or n <= 0:
+        return print("쓰는 법: roof 스팬m 구배   예: roof 6 4   (구배 4 = 수평 10에 높이 4)")
+    run = S / 2
+    rise = run * n / 10
+    print(f"스팬 {S:g}m, 구배 {n:g}/10: 높이 {rise:.2f}m, 한쪽 경사 길이 {math.hypot(run, rise):.2f}m, 각도 {math.degrees(math.atan(n / 10)):.1f}°")
+    print(f"- 한쪽 지붕 면 길이 × 건물 길이로 지붕 면적을 구합니다. 눈·바람 하중과 재료별 최소 구배는 현행 기준 확인. " + REF)
+
+
+def cmd_belt(큰지름="", 작은지름="", 중심거리="", *_):
+    """belt 100 50 300 — 두 풀리 지름·중심거리로 벨트 길이(개방형)."""
+    D, d, C = _num(큰지름), _num(작은지름), _num(중심거리)
+    if not D or not d or not C or d > D or C <= (D - d) / 2 or min(D, d, C) <= 0:
+        return print("쓰는 법: belt 큰지름 작은지름 중심거리   예: belt 100 50 300   (같은 단위)")
+    L = 2 * C + math.pi * (D + d) / 2 + (D - d) ** 2 / (4 * C)
+    print(f"벨트 길이 약 {L:.1f}mm (개방형, 두 지름 {D:g}/{d:g}, 중심거리 {C:g})")
+    print("실제 벨트는 규격 길이(호칭)로 판매되니 가장 가까운 길이를 고르고 중심거리를 조절하세요. 지름은 피치 지름 기준. " + REF)
+
+
+# ------------------------------------------------------------------ 전원·출력 장비
+def cmd_strip(길이m="", 와트mm="", 전압V="12", *_):
+    """strip 5 14.4 12 — LED 스트립 길이(m)·W/m·전압으로 총 전력·전류·전원 용량."""
+    L, w, V = _num(길이m), _num(와트mm), _num(전압V)
+    if not L or not w or not V or min(L, w, V) <= 0:
+        return print("쓰는 법: strip 길이m W/m [전압V]   예: strip 5 14.4 12")
+    P = L * w
+    print(f"총 {P:g}W, {V:g}V면 {P / V:.1f}A. 전원은 20% 여유로 약 {P * 1.2:.0f}W({P * 1.2 / V:.1f}A) 이상을 고르는 방식이 흔합니다.")
+    print("긴 스트립은 끝이 어두워지니(전압강하) 양쪽 급전이나 굵은 전선을 쓰세요. 전원·전선 선정은 전기 기술자 확인. " + REF)
+
+
+def cmd_solar(패널W="", 일조시간="3.5", *_):
+    """solar 400 3.5 — 태양광 패널 용량(W)·일 일조시간으로 하루 발전량 어림."""
+    W, h = _num(패널W), _num(일조시간)
+    if not W or not h or W <= 0 or h <= 0:
+        return print("쓰는 법: solar 패널W [하루 일조 시간]   예: solar 400 3.5   (우리나라는 보통 3~4시간 안팎으로 보기도 함)")
+    e = W * h * 0.75
+    print(f"{W:g}W × {h:g}시간 × 종합효율 0.75 = 하루 약 {e:.0f}Wh ({e / 1000:.2f}kWh), 한 달 약 {e * 30 / 1000:.1f}kWh")
+    print("효율·각도·그늘·계절에 따라 크게 달라집니다. 지역별 일사량은 공공 자료를 확인하세요. " + REF)
+
+
+_FIL = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "나일론": 1.14}
+
+
+def cmd_filament(지름mm="", 양="", 재료="PLA", *_):
+    """filament 1.75 100m PLA — 필라멘트 길이↔무게 환산(`1000g`처럼 g를 붙이면 길이로)."""
+    d = _num(지름mm)
+    k = next((x for x in _FIL if x.upper() == 재료.upper()), None)
+    t = 양.strip().lower()
+    q = _num(t.rstrip("mg"))
+    if not d or not q or q <= 0 or d <= 0 or k is None or not t:
+        return print("쓰는 법: filament 지름mm 길이m|무게g [재료]   예: filament 1.75 100m PLA   /   filament 1.75 1000g PLA   (" + " ".join(_FIL) + ")")
+    area = math.pi / 4 * (d / 10) ** 2  # cm2
+    rho = _FIL[k]
+    if t.endswith("g"):
+        L = q / (area * rho) / 100
+        print(f"{k} {d:g}mm {q:g}g ≈ 길이 약 {L:.0f}m")
+    else:
+        g = area * q * 100 * rho
+        print(f"{k} {d:g}mm {q:g}m ≈ 무게 약 {g:.0f}g")
+    print(f"- 밀도 {rho} g/cm³ 기준 어림(제품마다 다름, 스풀 무게 제외). " + REF)
+
+
+def cmd_flowrate(선폭mm="0.4", 층mm="0.2", 속도="150", *_):
+    """flowrate 0.4 0.2 150 — 출력 속도가 요구하는 체적 유량(mm³/s)."""
+    w, h, v = _num(선폭mm), _num(층mm), _num(속도)
+    if not w or not h or not v or min(w, h, v) <= 0:
+        return print("쓰는 법: flowrate 선폭mm 층mm 속도mm/s   예: flowrate 0.4 0.2 150")
+    q = w * h * v
+    print(f"{w:g} × {h:g} × {v:g} = {q:.1f} mm³/s")
+    print("일반 0.4mm 노즐 핫엔드는 PLA에서 10~15 mm³/s 근처가 한계인 경우가 많고, 이를 넘으면 밀림·약한 층이 생길 수 있습니다(고유량 핫엔드는 더 높음). 프린터·필라멘트별 확인. " + REF)
+
+
+def cmd_stepsmm(스텝수="", 마이크로스텝="", 값1="", 값2="", *_):
+    """stepsmm 200 16 20 2 — 스텝모터 스텝/mm(벨트: 풀리 잇수 피치, 리드스크류: 리드)."""
+    s_, m, a, b = _num(스텝수), _num(마이크로스텝), _num(값1), _num(값2)
+    if not s_ or not m or not a or min(s_, m, a) <= 0:
+        return print("쓰는 법: stepsmm 모터스텝/회 마이크로스텝 [풀리잇수 벨트피치]  또는  [리드mm]\n  예: stepsmm 200 16 20 2 (GT2 20T)  /  stepsmm 200 16 8 (리드 8mm)")
+    if b:
+        r = s_ * m / (a * b)
+        print(f"벨트(풀리 {a:g}T, 피치 {b:g}mm): {r:.2f} 스텝/mm, 1스텝 {1 / r * 1000:.1f}µm")
+    else:
+        r = s_ * m / a
+        print(f"리드스크류(리드 {a:g}mm): {r:.2f} 스텝/mm, 1스텝 {1 / r * 1000:.1f}µm")
+    print("펌웨어에 넣는 값입니다. 기어 감속(익스트루더 등)이 있으면 기어비를 곱하세요. " + REF)
+
+
+# ------------------------------------------------------------------ 건축 마감·전자 기초
+def cmd_ramp(높이mm="", 구배="12", *_):
+    """ramp 600 12 — 높이차(mm)와 구배(1:N)로 경사로 길이."""
+    h, n = _num(높이mm), _num(구배)
+    if not h or not n or h <= 0 or n <= 0:
+        return print("쓰는 법: ramp 높이차mm [구배 N(1:N)]   예: ramp 600 12")
+    L = h * n
+    print(f"높이차 {h:g}mm, 구배 1:{n:g}: 경사로 수평 길이 {L:.0f}mm ({L / 1000:.2f}m), 각도 {math.degrees(math.atan(1 / n)):.1f}°")
+    print("접근로 경사로는 흔히 1:12 이하를 기준으로 하나, 용도·길이·참(쉼터) 조건은 현행 편의시설 기준 확인. " + REF)
+
+
+def cmd_baluster(길이m="", 틈mm="100", 살두께mm="20", *_):
+    """baluster 3 100 20 — 난간 길이·허용 틈·살 두께로 세로 살 개수와 실제 틈."""
+    L, g, t = _num(길이m), _num(틈mm), _num(살두께mm)
+    if not L or not g or not t or min(L, g, t) <= 0:
+        return print("쓰는 법: baluster 난간길이m [최대 틈mm] [살 두께mm]   예: baluster 3 100 20")
+    n = math.ceil((L * 1000 - g) / (t + g))
+    real = (L * 1000 - n * t) / (n + 1)
+    print(f"난간 {L:g}m: 세로 살 {n}개, 실제 틈 약 {real:.1f}mm (최대 {g:g}mm 이하)")
+    print("틈 한도(어린이 추락 방지로 흔히 10cm 이하)와 난간 높이는 현행 건축 기준 확인. 기둥 자리 수는 별도입니다. " + REF)
+
+
+def cmd_stud(벽길이m="", 간격mm="450", *_):
+    """stud 4 450 — 벽 길이와 간격으로 경량 스터드(기둥) 개수."""
+    L, g = _num(벽길이m), _num(간격mm)
+    if not L or not g or L <= 0 or g <= 0:
+        return print("쓰는 법: stud 벽길이m [간격mm]   예: stud 4 450   (간격 450·600이 흔함)")
+    n = math.ceil(L * 1000 / g) + 1
+    print(f"벽 {L:g}m, 간격 {g:g}mm: 스터드 약 {n}개 (양 끝 포함). 개구부·모서리 보강은 별도로 더하세요.")
+    print("규격·간격은 벽 종류(방화·차음)에 따라 다릅니다. 제품 시공 기준 확인. " + REF)
+
+
+def cmd_drywall(면적="", 가로mm="900", 세로mm="1800", *_):
+    """drywall 20 — 석고보드 장수(기본 900×1800, 로스 10%)."""
+    A, w, h = _num(면적), _num(가로mm), _num(세로mm)
+    if not A or not w or not h or min(A, w, h) <= 0:
+        return print("쓰는 법: drywall 면적㎡ [가로mm 세로mm]   예: drywall 20   (기본 900×1800)")
+    a = w * h / 1e6
+    print(f"{A:g}㎡ ÷ {a:.2f}㎡ = 약 {math.ceil(A / a)}장, 로스 10% 더하면 {math.ceil(A * 1.1 / a)}장 ({w:g}×{h:g}mm)")
+    print("양면·이중 시공이면 면적을 겹수만큼 곱하세요. 나사·퍼티·테이프는 별도입니다. " + REF)
+
+
+def cmd_ohm(전압V="", 전류A="", *_):
+    """ohm 12 2 — 전압(V)과 전류(A)로 저항(Ω)과 전력(W)."""
+    V, I = _num(전압V), _num(전류A)
+    if not V or not I or V <= 0 or I <= 0:
+        return print("쓰는 법: ohm 전압V 전류A   예: ohm 12 2")
+    print(f"{V:g}V, {I:g}A: 저항 {V / I:.2f}Ω, 전력 {V * I:.2f}W")
+    print("발열이 있는 부품은 전력의 2배 안팎 여유 정격을 고르는 경우가 많습니다. " + REF)
+
+
+def cmd_rc(저항ohm="", 용량uF="", *_):
+    """rc 10000 100 — 저항(Ω)·용량(µF)으로 RC 시정수."""
+    R, C = _num(저항ohm), _num(용량uF)
+    if not R or not C or R <= 0 or C <= 0:
+        return print("쓰는 법: rc 저항Ω 용량µF   예: rc 10000 100")
+    tau = R * C * 1e-6
+    print(f"시정수 {tau:.3g}초, 충전·방전이 거의 끝나는 데(약 5배) {5 * tau:.3g}초")
+    print("실제 커패시터는 오차(±20%도 흔함)와 누설이 있습니다. " + REF)
+
+
+# ------------------------------------------------------------------ 가공·기계 기초
+_TAPD = {"M3": (0.5, 2.5), "M4": (0.7, 3.3), "M5": (0.8, 4.2), "M6": (1.0, 5.0), "M8": (1.25, 6.8), "M10": (1.5, 8.5), "M12": (1.75, 10.2)}
+
+
+def cmd_tapdrill(나사="M6", *_):
+    """tapdrill M6 — 탭 가공용 밑구멍 지름(보통 나사)."""
+    k = 나사.upper()
+    if k not in _TAPD:
+        return print("쓰는 법: tapdrill M6   (" + " ".join(_TAPD) + ")")
+    pitch, d = _TAPD[k]
+    print(f"{k} (피치 {pitch:g}mm): 탭 밑구멍 약 {d:g}mm 드릴")
+    print("3D 프린트 구멍에 탭을 낼 때는 수축 때문에 더 작게 나오니 시험 출력 후 조정하세요. 탭·드릴 규격은 제조사 표 확인. " + REF)
+
+
+def cmd_feed(날수="", rpm="", 날당이송mm="", *_):
+    """feed 2 3000 0.03 — 날 수·회전수·날당 이송으로 테이블 이송속도(mm/분)."""
+    z, n, fz = _num(날수), _num(rpm), _num(날당이송mm)
+    if not z or not n or not fz or min(z, n, fz) <= 0:
+        return print("쓰는 법: feed 날수 rpm 날당이송mm   예: feed 2 3000 0.03")
+    print(f"{z:g}날 × {n:g}rpm × {fz:g}mm = 이송속도 {z * n * fz:.0f} mm/분")
+    print("날당 이송은 공구·재료 제조사 권장값을 쓰세요(소형 CNC는 낮게 시작). " + REF)
+
+
+def cmd_lever(힘N="", 팔1mm="", 팔2mm="", *_):
+    """lever 100 300 100 — 지레(받침점 기준 입력 팔 1, 출력 팔 2)로 출력 힘."""
+    F, a, b = _num(힘N), _num(팔1mm), _num(팔2mm)
+    if not F or not a or not b or min(F, a, b) <= 0:
+        return print("쓰는 법: lever 입력힘N 입력팔mm 출력팔mm   예: lever 100 300 100")
+    print(f"입력 {F:g}N × {a:g}mm ÷ {b:g}mm = 출력 {F * a / b:.1f}N (이득 {a / b:.2f}배, 이동거리는 반대로 {b / a:.2f}배)")
+    print("마찰·휨은 빼고 계산한 이상값입니다. 받침점·축 강도는 별도 점검. " + REF)
+
+
+def cmd_pressure(지름mm="", 압력bar="", *_):
+    """pressure 50 6 — 실린더 지름(mm)·압력(bar)으로 밀어내는 힘."""
+    d, p = _num(지름mm), _num(압력bar)
+    if not d or not p or d <= 0 or p <= 0:
+        return print("쓰는 법: pressure 지름mm 압력bar   예: pressure 50 6")
+    F = math.pi / 4 * (d / 1000) ** 2 * p * 1e5
+    print(f"지름 {d:g}mm, {p:g}bar: 힘 약 {F:.0f}N (약 {F / 9.80665:.0f}kgf)")
+    print("피스톤 로드 쪽은 면적이 줄어 당기는 힘이 작습니다. 마찰 손실·안전율은 제조사 확인. " + REF)
+
+
+def cmd_power(토크Nm="", rpm="", *_):
+    """power 2 3000 — 토크(N·m)와 회전수로 축 출력(W)."""
+    T, n = _num(토크Nm), _num(rpm)
+    if not T or not n or T <= 0 or n <= 0:
+        return print("쓰는 법: power 토크Nm rpm   예: power 2 3000")
+    P = T * n * 2 * math.pi / 60
+    print(f"{T:g}N·m × {n:g}rpm = 축 출력 약 {P:.0f}W ({P / 745.7:.2f}마력)")
+    print("효율·정격 토크 범위는 모터 사양서 확인. " + REF)
+
+
+# ------------------------------------------------------------------ 기하·레이아웃 기초
+def cmd_servo(토크kgcm="", 팔길이cm="", *_):
+    """servo 10 5 — 서보 토크(kg·cm)와 팔 길이(cm)로 끝에서 낼 수 있는 힘."""
+    T, r = _num(토크kgcm), _num(팔길이cm)
+    if not T or not r or T <= 0 or r <= 0:
+        return print("쓰는 법: servo 토크kg·cm 팔길이cm   예: servo 10 5")
+    F = T / r
+    print(f"{T:g}kg·cm ÷ {r:g}cm = 팔 끝에서 약 {F:.2f}kgf ({F * 9.80665:.1f}N), 토크는 {T * 0.0980665:.2f}N·m")
+    print("정격 토크 근처로 계속 쓰면 과열·기어 파손이 잘 납니다. 실제 사용은 정격의 절반 안팎으로 잡는 경우가 많습니다. " + REF)
+
+
+def cmd_angle(높이="", 거리="", *_):
+    """angle 3 4 — 높이와 수평 거리로 경사 각도·빗변."""
+    h, d = _num(높이), _num(거리)
+    if h is None or not d or d <= 0 or h < 0:
+        return print("쓰는 법: angle 높이 수평거리   예: angle 3 4 (같은 단위)")
+    print(f"높이 {h:g}, 수평 {d:g}: 각도 {math.degrees(math.atan2(h, d)):.2f}°, 빗변 {math.hypot(h, d):.3f}, 구배 {h / d * 100:.1f}%")
+    print("각도로 거꾸로 구하려면 tri 나 slope 를 쓰세요. " + REF)
+
+
+def cmd_diag(가로="", 세로="", *_):
+    """diag 3000 4000 — 직사각형 대각선 길이(직각 확인용)."""
+    a, b = _num(가로), _num(세로)
+    if not a or not b or a <= 0 or b <= 0:
+        return print("쓰는 법: diag 가로 세로   예: diag 3000 4000")
+    print(f"{a:g}×{b:g}: 대각선 {math.hypot(a, b):.2f}. 현장에서 두 대각선 길이가 같으면 직각입니다.")
+    print("바닥·틀 직각 확인은 두 대각선 차이가 허용 오차 이내인지 보면 됩니다. " + REF)
+
+
+def cmd_circle(지름="", *_):
+    """circle 100 — 원의 둘레·넓이·구의 부피."""
+    d = _num(지름)
+    if not d or d <= 0:
+        return print("쓰는 법: circle 지름   예: circle 100 (mm)")
+    print(f"지름 {d:g}: 둘레 {math.pi * d:.2f}, 넓이 {math.pi / 4 * d * d:.2f}, 같은 지름 구의 부피 {math.pi / 6 * d ** 3:.1f}")
+    print("단위는 넣은 길이 단위를 따릅니다(넓이는 제곱, 부피는 세제곱). " + REF)
+
+
+def cmd_divide(길이="", 개수="", 끝포함="", *_):
+    """divide 1000 7 — 길이를 N등분한 간격(끝 포함이면 점 개수 기준)."""
+    L, n = _num(길이), _num(개수)
+    if not L or not n or L <= 0 or n < 1:
+        return print("쓰는 법: divide 길이 개수 [점]   예: divide 1000 7   (점을 붙이면 양 끝 포함해 n개 점 사이 간격)")
+    n = int(n)
+    if 끝포함 == "점":
+        if n < 2:
+            return print("점은 2개 이상이어야 합니다.")
+        print(f"{L:g}에 점 {n}개(양 끝 포함): 간격 {L / (n - 1):.3f}")
+    else:
+        print(f"{L:g}을 {n}등분: 간격 {L / n:.3f}")
+    print("구멍·못 위치를 잡을 때는 가장자리 여유를 따로 두세요. " + REF)
+
+
+# ------------------------------------------------------------------ 열·조명·낙하
+def cmd_heatloss(면적="", U값="", 온도차="", *_):
+    """heatloss 10 1.0 20 — 벽·창 면적(㎡)·열관류율 U(W/㎡K)·온도차(K)로 열손실(W)."""
+    A, U, dT = _num(면적), _num(U값), _num(온도차)
+    if not A or not U or not dT or min(A, U, dT) <= 0:
+        return print("쓰는 법: heatloss 면적㎡ U값(W/㎡K) 온도차K   예: heatloss 10 1.0 20")
+    q = A * U * dT
+    print(f"{A:g}㎡ × U {U:g} × ΔT {dT:g}K = 열손실 약 {q:.0f}W (하루 {q * 24 / 1000:.1f}kWh)")
+    print("환기·열교·틈새 손실은 포함하지 않았습니다. 지역별 단열 기준·U값은 현행 기준과 제품 시험성적서 확인. " + REF)
+
+
+def cmd_lux(광속lm="", 면적="", *_):
+    """lux 3000 10 — 전체 광속(lm)과 면적(㎡)으로 평균 조도(lx)."""
+    lm, A = _num(광속lm), _num(면적)
+    if not lm or not A or lm <= 0 or A <= 0:
+        return print("쓰는 법: lux 광속lm 면적㎡   예: lux 3000 10")
+    print(f"{lm:g}lm ÷ {A:g}㎡ = 평균 약 {lm / A:.0f}lx (이용률 1.0 가정, 실제는 더 낮음)")
+    print("작업 종류별 권장 조도는 현행 조도 기준 확인. " + REF)
+
+
+def cmd_lights(면적="", 목표lux="", 램프lm="", 이용률="0.6", *_):
+    """lights 20 300 800 0.6 — 목표 조도에 필요한 램프 개수."""
+    A, E, lm, u = _num(면적), _num(목표lux), _num(램프lm), _num(이용률)
+    if not A or not E or not lm or not u or min(A, E, lm, u) <= 0:
+        return print("쓰는 법: lights 면적㎡ 목표lx 램프1개lm [이용률]   예: lights 20 300 800 0.6")
+    n = A * E / (lm * u)
+    print(f"{A:g}㎡ × {E:g}lx ÷ ({lm:g}lm × 이용률 {u:g}) = {n:.1f} → {math.ceil(n)}개")
+    print("이용률은 방 모양·반사율·높이에 따라 달라지는 가정값(흔히 0.4~0.7)입니다. 배치는 균등하게 나누세요(divide). " + REF)
+
+
+def cmd_heat(물L="", 온도차="", 전력W="", *_):
+    """heat 10 40 2000 — 물 L를 온도차만큼 데우는 시간."""
+    m, dT, P = _num(물L), _num(온도차), _num(전력W)
+    if not m or not dT or not P or min(m, dT, P) <= 0:
+        return print("쓰는 법: heat 물L 온도차℃ 전력W   예: heat 10 40 2000")
+    Q = m * 4.186 * dT * 1000
+    t = Q / P
+    print(f"물 {m:g}L를 {dT:g}℃ 올리는 열 {Q / 1000:.0f}kJ, {P:g}W로 약 {t / 60:.1f}분 ({t:.0f}초)")
+    print("열손실·용기 열용량을 빼고 이상값으로 계산했으니 실제는 더 걸립니다. " + REF)
+
+
+def cmd_drop(높이m="", *_):
+    """drop 1 — 높이에서 떨어질 때 바닥 도달 속도·시간(공기저항 무시)."""
+    h = _num(높이m)
+    if not h or h <= 0:
+        return print("쓰는 법: drop 높이m   예: drop 1")
+    v = math.sqrt(2 * 9.80665 * h)
+    print(f"{h:g}m 낙하: 바닥 도달 속도 약 {v:.2f}m/s ({v * 3.6:.1f}km/h), 시간 약 {v / 9.80665:.2f}초")
+    print("충격 하중은 멈추는 거리에 따라 크게 달라집니다(짧게 멈출수록 큼). 낙하 시험은 별도로 하세요. " + REF)
+
+
+# ------------------------------------------------------------------ 메이커 전자·구동
+def cmd_lead(리드mm="", rpm="", *_):
+    """lead 8 300 — 리드스크류 리드(mm/회)와 회전수로 이동 속도."""
+    L, n = _num(리드mm), _num(rpm)
+    if not L or not n or L <= 0 or n <= 0:
+        return print("쓰는 법: lead 리드mm rpm   예: lead 8 300")
+    v = L * n
+    print(f"리드 {L:g}mm × {n:g}rpm = {v:.0f} mm/분 ({v / 60:.1f} mm/초)")
+    print("스텝모터는 고속에서 토크가 급감하니 사양서 토크 곡선을 확인하세요. 리드(=피치×줄 수)와 피치를 헷갈리지 마세요. " + REF)
+
+
+def cmd_trace(전류A="", 구리oz="1", 온도상승="10", *_):
+    """trace 1 1 10 — 외층 PCB 배선 폭(IPC-2221 식)."""
+    I, oz, dT = _num(전류A), _num(구리oz), _num(온도상승)
+    if not I or not oz or not dT or min(I, oz, dT) <= 0:
+        return print("쓰는 법: trace 전류A [구리 oz] [온도상승℃]   예: trace 1 1 10")
+    area = (I / (0.048 * dT ** 0.44)) ** (1 / 0.725)  # mil^2
+    w = area / (1.378 * oz) * 0.0254
+    print(f"{I:g}A, 구리 {oz:g}oz, 온도 상승 {dT:g}℃: 외층 배선 폭 약 {w:.2f}mm (내층은 약 2배 이상)")
+    print("대략적 식이라 여유를 두고, 긴 배선·열이 모이는 곳은 더 넓게 하세요. 기판 제조사 규칙 확인. " + REF)
+
+
+def cmd_charge(용량mAh="", 충전mA="", *_):
+    """charge 2000 500 — 배터리 충전 시간 어림(손실 20% 가산)."""
+    C, I = _num(용량mAh), _num(충전mA)
+    if not C or not I or C <= 0 or I <= 0:
+        return print("쓰는 법: charge 용량mAh 충전전류mA   예: charge 2000 500")
+    print(f"{C:g}mAh ÷ {I:g}mA × 1.2 = 약 {C / I * 1.2:.1f}시간")
+    print("리튬 셀은 충전기(CC/CV) 사양을 지키고 1C 이하로 충전하세요. 보호회로 없는 셀은 직접 충전하지 마세요. " + REF)
+
+
+def cmd_awg(번호="", *_):
+    """awg 18 — AWG 전선 번호의 지름·단면적."""
+    n = _num(번호)
+    if n is None or not (0 <= n <= 40):
+        return print("쓰는 법: awg 번호(0~40)   예: awg 18")
+    d = 0.127 * 92 ** ((36 - n) / 39)
+    print(f"AWG {n:g}: 지름 약 {d:.3f}mm, 단면적 약 {math.pi / 4 * d * d:.3f}mm²")
+    print("허용 전류는 피복·묶음·온도에 따라 달라 이 값으로 정하지 마세요. 국내 전선은 mm² 규격을 씁니다. " + REF)
+
+
+# ------------------------------------------------------------------ 데크·마감·우수
+def cmd_deck(면적="", 판폭mm="140", 틈mm="5", 길이mm="3600", *_):
+    """deck 10 140 5 3600 — 데크 면적으로 데크판 수량(로스 5%)."""
+    A, w, g, L = _num(면적), _num(판폭mm), _num(틈mm), _num(길이mm)
+    if not A or not w or g is None or not L or min(A, w, L) <= 0:
+        return print("쓰는 법: deck 면적㎡ [판폭mm] [틈mm] [판길이mm]   예: deck 10 140 5 3600")
+    total = A / ((w + g) / 1000)
+    n = total / (L / 1000)
+    print(f"{A:g}㎡: 판 {w:g}mm + 틈 {g:g}mm, 총 길이 {total:.1f}m → 길이 {L:g}mm 판 약 {math.ceil(n)}장, 로스 5% 더하면 {math.ceil(n * 1.05)}장")
+    print("판 길이로 딱 떨어지지 않으면 이음이 생깁니다. 장선(joist) 간격·방부 처리 등급은 제품 설명서 확인. " + REF)
+
+
+def cmd_joist(폭m="", 간격mm="400", *_):
+    """joist 4 400 — 장선(바닥 보강재) 개수."""
+    W, s = _num(폭m), _num(간격mm)
+    if not W or not s or W <= 0 or s <= 0:
+        return print("쓰는 법: joist 폭m [간격mm]   예: joist 4 400   (장선이 놓이는 방향의 직각 폭)")
+    print(f"폭 {W:g}m, 간격 {s:g}mm: 장선 약 {math.ceil(W * 1000 / s) + 1}개 (양 끝 포함)")
+    print("스팬·단면은 하중에 따라 정해집니다. 구조 검토는 전문가 확인. " + REF)
+
+
+def cmd_rain(지붕면적="", 강우mm시="", *_):
+    """rain 100 100 — 지붕 면적(㎡)·시간당 강우량(mm)으로 빗물 유량."""
+    A, r = _num(지붕면적), _num(강우mm시)
+    if not A or not r or A <= 0 or r <= 0:
+        return print("쓰는 법: rain 지붕면적㎡ 강우mm/시   예: rain 100 100")
+    q = A * r
+    print(f"{A:g}㎡ × {r:g}mm/h = 시간당 {q:.0f}L, 분당 약 {q / 60:.1f}L")
+    print("경사 지붕은 수평 투영 면적을 쓰세요. 홈통·배수관 용량은 지역 설계 강우 기준 확인. " + REF)
+
+
+def cmd_shadow(높이m="", 태양고도="", *_):
+    """shadow 2 30 — 물체 높이와 태양 고도(도)로 그림자 길이."""
+    h, a = _num(높이m), _num(태양고도)
+    if not h or not a or h <= 0 or not (0 < a < 90):
+        return print("쓰는 법: shadow 높이m 태양고도(도, 0~90)   예: shadow 2 30")
+    print(f"높이 {h:g}m, 고도 {a:g}°: 그림자 길이 약 {h / math.tan(math.radians(a)):.2f}m")
+    print("겨울 정오 고도는 낮아 그림자가 훨씬 깁니다. 지역·날짜별 고도는 천문 자료 확인. " + REF)
+
+
+def cmd_wallpaper(둘레m="", 높이m="", 롤폭m="0.53", 롤길이m="12.5", *_):
+    """wallpaper 20 2.4 — 벽 둘레·높이로 도배 롤 수(로스 10%)."""
+    P, H, w, L = _num(둘레m), _num(높이m), _num(롤폭m), _num(롤길이m)
+    if not P or not H or not w or not L or min(P, H, w, L) <= 0:
+        return print("쓰는 법: wallpaper 방둘레m 벽높이m [롤폭m] [롤길이m]   예: wallpaper 20 2.4")
+    A = P * H
+    print(f"벽 면적 {A:.1f}㎡, 롤 1개 {w * L:.2f}㎡: 약 {math.ceil(A / (w * L))}롤, 로스 10% 더하면 {math.ceil(A * 1.1 / (w * L))}롤")
+    print("문·창 면적은 빼고, 무늬 맞춤이 있으면 로스를 더 잡으세요. " + REF)
+
+
+def cmd_flooring(면적="", 박스면적="2.4", *_):
+    """flooring 20 2.4 — 마루·장판 박스 수(로스 5%)."""
+    A, b = _num(면적), _num(박스면적)
+    if not A or not b or A <= 0 or b <= 0:
+        return print("쓰는 법: flooring 면적㎡ [박스당 ㎡]   예: flooring 20 2.4")
+    print(f"{A:g}㎡: 로스 5% 포함 {A * 1.05:.1f}㎡ → {math.ceil(A * 1.05 / b)}박스 (박스당 {b:g}㎡)")
+    print("대각선·복잡한 방은 로스를 10% 안팎으로 늘리세요. " + REF)
+
+
+# ------------------------------------------------------------------ 전자 회로 기초
+def _nums(args):
+    out = []
+    for a in args:
+        v = _num(a)
+        if v is None or v <= 0:
+            return None
+        out.append(v)
+    return out
+
+
+def cmd_rpar(*저항):
+    """rpar 100 220 — 저항 병렬 합성."""
+    r = _nums(저항)
+    if not r or len(r) < 2:
+        return print("쓰는 법: rpar 저항1 저항2 [저항3 …]   예: rpar 100 220")
+    print(f"병렬 합성 약 {1 / sum(1 / x for x in r):.2f}Ω (더 작은 저항 {min(r):g}Ω보다 항상 작음)")
+    print("저항 허용오차(흔히 ±1~5%)와 정격 전력은 따로 확인하세요. " + REF)
+
+
+def cmd_rser(*저항):
+    """rser 100 220 — 저항 직렬 합성."""
+    r = _nums(저항)
+    if not r or len(r) < 2:
+        return print("쓰는 법: rser 저항1 저항2 [저항3 …]   예: rser 100 220")
+    print(f"직렬 합성 {sum(r):.2f}Ω")
+    print("직렬이면 같은 전류가 흐르니 각 저항의 전력(I²R)이 정격 이내인지 보세요. " + REF)
+
+
+def cmd_vdiv(입력V="", R1="", R2="", *_):
+    """vdiv 12 10000 4700 — 전압 분배 출력(무부하)."""
+    v, r1, r2 = _num(입력V), _num(R1), _num(R2)
+    if not v or not r1 or not r2 or min(v, r1, r2) <= 0:
+        return print("쓰는 법: vdiv 입력V R1(위) R2(아래)   예: vdiv 12 10000 4700")
+    print(f"출력 약 {v * r2 / (r1 + r2):.3f}V (무부하), 흐르는 전류 약 {v / (r1 + r2) * 1000:.3f}mA")
+    print("뒤에 부하가 붙으면 출력이 내려갑니다. 부하 저항은 R2보다 10배 이상 크게 잡는 것이 흔합니다. " + REF)
+
+
+def cmd_timer555(R1="", R2="", 용량uF="", *_):
+    """timer555 1000 10000 1 — 555 무안정 발진 주파수·듀티."""
+    r1, r2, c = _num(R1), _num(R2), _num(용량uF)
+    if not r1 or not r2 or not c or min(r1, r2, c) <= 0:
+        return print("쓰는 법: timer555 R1Ω R2Ω 용량uF   예: timer555 1000 10000 1")
+    C = c * 1e-6
+    f = 1.44 / ((r1 + 2 * r2) * C)
+    d = (r1 + r2) / (r1 + 2 * r2) * 100
+    print(f"주파수 약 {f:.1f}Hz (주기 {1000 / f:.2f}ms), 켜짐 비율 약 {d:.0f}%")
+    print("흔한 식(f=1.44/((R1+2R2)C))이며 부품 오차로 ±10% 이상 달라질 수 있습니다. 칩 사양서 확인. " + REF)
+
+
+def cmd_pwm(듀티="", 전압V="", *_):
+    """pwm 50 12 — PWM 듀티(%)와 전원 전압으로 평균 전압."""
+    d, v = _num(듀티), _num(전압V)
+    if d is None or not v or not (0 <= d <= 100) or v <= 0:
+        return print("쓰는 법: pwm 듀티% 전압V   예: pwm 50 12")
+    print(f"듀티 {d:g}%, 전원 {v:g}V: 평균 전압 약 {v * d / 100:.2f}V")
+    print("평균 전압은 DC 모터·LED 밝기 감각에만 대응됩니다. 유도성 부하에는 환류 다이오드가 필요합니다. " + REF)
+
+
+# ------------------------------------------------------------------ 현장 계산 도우미
+def cmd_mix(총량="", 비율="", *_):
+    """mix 300 2:1 — 총량을 비율(A:B[:C])로 나눠 각 성분의 양."""
+    T = _num(총량)
+    parts = []
+    for p in str(비율).replace("대", ":").split(":"):
+        v = _num(p)
+        if v is None or v < 0:
+            parts = []
+            break
+        parts.append(v)
+    if not T or T <= 0 or len(parts) < 2 or sum(parts) <= 0:
+        return print("쓰는 법: mix 총량 비율   예: mix 300 2:1   (에폭시·희석·시멘트 배합 등)")
+    s = sum(parts)
+    out = ", ".join(f"{chr(65 + i)} {T * p / s:.1f}" for i, p in enumerate(parts))
+    print(f"총 {T:g}을 {'  :  '.join(f'{p:g}' for p in parts)}로 나누면: {out}")
+    print("제품마다 혼합 비율이 무게비/부피비 중 어느 쪽인지 설명서를 확인하세요. " + REF)
+
+
+def cmd_ratio(a="", b="", c="", *_):
+    """ratio 10 25 40 — a:b = c:? 비례 계산(축척·환산)."""
+    A, B, C = _num(a), _num(b), _num(c)
+    if not A or B is None or C is None:
+        return print("쓰는 법: ratio a b c   예: ratio 10 25 40   (10:25 = 40:?)")
+    print(f"{A:g} : {B:g} = {C:g} : {C * B / A:.3f}  (배율 {B / A:.4g}배)")
+    print("도면 축척 환산이면 scale 명령도 있습니다. " + REF)
+
+
+def cmd_percent(기준="", 비교="", *_):
+    """percent 80 100 — 기준값에서 비교값으로 증감률(%)."""
+    a, b = _num(기준), _num(비교)
+    if not a or b is None:
+        return print("쓰는 법: percent 기준 비교   예: percent 80 100")
+    d = (b - a) / abs(a) * 100
+    print(f"{a:g} → {b:g}: {'+' if d >= 0 else ''}{d:.2f}% ({'증가' if d > 0 else '감소' if d < 0 else '변화 없음'}), 차이 {b - a:g}")
+    print("거꾸로 몇 % 늘리면 얼마인지는 기준×(1+비율)로 계산합니다. " + REF)
+
+
+def cmd_avg(*값):
+    """avg 50.1 50.3 49.9 — 측정값 평균·편차·범위."""
+    v = [_num(x) for x in 값]
+    if len(v) < 2 or any(x is None for x in v):
+        return print("쓰는 법: avg 값1 값2 [값3 …]   예: avg 50.1 50.3 49.9 50.2")
+    n = len(v)
+    m = sum(v) / n
+    sd = math.sqrt(sum((x - m) ** 2 for x in v) / (n - 1))
+    print(f"{n}개: 평균 {m:.4f}, 표준편차 {sd:.4f}, 최소 {min(v):g}, 최대 {max(v):g}, 범위 {max(v) - min(v):.4g}")
+    print("출력물 치수 보정은 여러 곳을 재서 평균으로 하세요(shrink 로 수축 보정). 측정기 오차도 고려하세요. " + REF)
+
+
+def cmd_hours(*시간):
+    """hours 1h30m 45m 2h — 시간 합산(출력 시간 더하기)."""
+    import re as _re
+    total = 0
+    for t in 시간:
+        mt = _re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?", str(t).lower())
+        if not mt or not (mt.group(1) or mt.group(2)):
+            return print("쓰는 법: hours 1h30m 45m 2h   (h=시간, m=분)")
+        total += float(mt.group(1) or 0) * 60 + float(mt.group(2) or 0)
+    if not 시간:
+        return print("쓰는 법: hours 1h30m 45m 2h   (h=시간, m=분)")
+    print(f"합계 {int(total // 60)}시간 {total % 60:.0f}분 (총 {total:.0f}분 = {total / 60:.2f}시간)")
+    print("슬라이서 출력 시간은 가속·냉각에 따라 실제와 차이가 날 수 있습니다. " + REF)
+
+
+# ------------------------------------------------------------------ 도형 계산 더
+def cmd_polygon(변수="", 한변="", *_):
+    """polygon 6 20 — 정n각형 한 변 길이로 넓이·외접원·내접원."""
+    n, s = _num(변수), _num(한변)
+    if not n or not s or n < 3 or s <= 0 or int(n) != n:
+        return print("쓰는 법: polygon 변수 한변길이   예: polygon 6 20")
+    n = int(n)
+    R = s / (2 * math.sin(math.pi / n))
+    r = s / (2 * math.tan(math.pi / n))
+    A = n * s * r / 2
+    print(f"정{n}각형 한 변 {s:g}: 외접원 지름 {2 * R:.3f}, 내접원 지름(대변 거리) {2 * r:.3f}, 넓이 {A:.2f}, 한 각 {(n - 2) * 180 / n:.1f}°")
+    print("육각 볼트 머리의 대변·대각 치수는 spec 사전 값을 쓰세요. " + REF)
+
+
+def cmd_sector(반지름="", 각도="", *_):
+    """sector 50 90 — 부채꼴 호 길이·넓이·현 길이."""
+    r, a = _num(반지름), _num(각도)
+    if not r or not a or r <= 0 or not (0 < a <= 360):
+        return print("쓰는 법: sector 반지름 각도(도)   예: sector 50 90")
+    th = math.radians(a)
+    print(f"반지름 {r:g}, {a:g}°: 호 길이 {r * th:.3f}, 부채꼴 넓이 {r * r * th / 2:.2f}, 현 길이 {2 * r * math.sin(th / 2):.3f}, 활꼴 높이 {r * (1 - math.cos(th / 2)):.3f}")
+    print("원뿔 전개도(부채꼴) 반지름·각도 계산에도 쓸 수 있습니다. " + REF)
+
+
+def cmd_ellipse(장축="", 단축="", *_):
+    """ellipse 100 60 — 타원 넓이와 둘레(라마누잔 근사)."""
+    a, b = _num(장축), _num(단축)
+    if not a or not b or a <= 0 or b <= 0:
+        return print("쓰는 법: ellipse 장축지름 단축지름   예: ellipse 100 60")
+    a, b = a / 2, b / 2
+    h = ((a - b) / (a + b)) ** 2
+    C = math.pi * (a + b) * (1 + 3 * h / (10 + math.sqrt(4 - 3 * h)))
+    print(f"넓이 {math.pi * a * b:.2f}, 둘레 약 {C:.2f}")
+    print("둘레는 근사식이라 오차가 아주 작지만 정확한 값은 아닙니다. " + REF)
+
+
+def cmd_hexnut(대변="", *_):
+    """hexnut 10 — 육각 대변 거리로 대각 거리와 넓이(정육각형)."""
+    w = _num(대변)
+    if not w or w <= 0:
+        return print("쓰는 법: hexnut 대변mm   예: hexnut 10")
+    d = w / math.cos(math.radians(30))
+    A = math.sqrt(3) / 2 * w * w
+    print(f"대변 {w:g}: 대각(꼭짓점 사이) 약 {d:.3f}, 한 변 {d / 2:.3f}, 넓이 {A:.2f}")
+    print("실제 볼트·너트 머리는 모서리를 깎아 대각이 이보다 작습니다(spec 사전 확인). " + REF)
+
+
+def cmd_cylwall(바깥지름="", 안지름="", 높이="", *_):
+    """cylwall 50 40 30 — 속 빈 원통(파이프·링)의 부피·옆면 넓이."""
+    D, d, h = _num(바깥지름), _num(안지름), _num(높이)
+    if not D or d is None or not h or d < 0 or d >= D or h <= 0:
+        return print("쓰는 법: cylwall 바깥지름 안지름 높이   예: cylwall 50 40 30")
+    V = math.pi / 4 * (D * D - d * d) * h
+    print(f"부피 {V:.1f} (살 두께 {(D - d) / 2:g}), 바깥 옆면 {math.pi * D * h:.1f}, 안 옆면 {math.pi * d * h:.1f}, 윗면 고리 넓이 {math.pi / 4 * (D * D - d * d):.1f}")
+    print("무게는 부피에 재료 밀도를 곱합니다(props·stock 참고). " + REF)
+
+
+# ------------------------------------------------------------------ 3D 프린트 실무 계산
+def cmd_fitcount(판가로="", 판세로="", 가로="", 세로="", 간격="5", *_):
+    """fitcount 220 220 50 40 5 — 출력판(또는 재료판)에 직사각형이 몇 개 들어가는지."""
+    W, H, w, h, g = _num(판가로), _num(판세로), _num(가로), _num(세로), _num(간격)
+    if not W or not H or not w or not h or g is None or min(W, H, w, h) <= 0 or g < 0:
+        return print("쓰는 법: fitcount 판가로 판세로 가로 세로 [간격]   예: fitcount 220 220 50 40 5")
+
+    def cnt(a, b):
+        return int((a + g) // (b + g)) if a >= b else 0
+    n1 = cnt(W, w) * cnt(H, h)
+    n2 = cnt(W, h) * cnt(H, w)
+    best = max(n1, n2)
+    print(f"{W:g}×{H:g}에 {w:g}×{h:g} (간격 {g:g}): 그대로 {n1}개, 90° 돌려서 {n2}개 → 최대 {best}개 (채움 {best * w * h / (W * H) * 100:.0f}%)")
+    print("단순 격자 배치 기준입니다. 한 판에 여러 개 뽑으면 한 개 실패가 전체에 영향 줄 수 있습니다. " + REF)
+
+
+def cmd_nozzle(노즐mm="", *_):
+    """nozzle 0.4 — 노즐 지름으로 흔한 선폭·층 높이 범위."""
+    d = _num(노즐mm)
+    if not d or d <= 0:
+        return print("쓰는 법: nozzle 노즐지름mm   예: nozzle 0.4")
+    print(f"노즐 {d:g}mm: 선폭 흔히 {d * 1.0:.2f}~{d * 1.2:.2f}mm, 층 높이 흔히 {d * 0.25:.2f}~{d * 0.75:.2f}mm, 표면 디테일 한계는 대략 노즐 지름 정도")
+    print("흔한 가이드일 뿐이니 슬라이서·프린터 사양에 맞추세요. 벽 두께는 선폭의 정수배로 잡으면 깔끔합니다. " + REF)
+
+
+def cmd_walls(선폭="", 벽수="", *_):
+    """walls 0.45 3 — 선폭과 벽(둘레) 수로 벽 두께, 또는 원하는 두께에 필요한 벽 수."""
+    w, n = _num(선폭), _num(벽수)
+    if not w or w <= 0 or not n or n <= 0:
+        return print("쓰는 법: walls 선폭 벽수   예: walls 0.45 3   (원하는 두께를 넣으면 벽 수가 나옵니다: walls 0.45 1.2mm)")
+    if "mm" in str(벽수):
+        print(f"두께 {n:g}mm에는 선폭 {w:g}로 벽 {math.ceil(n / w - 1e-9)}줄 필요 (정확히는 {n / w:.2f}줄)")
+    else:
+        print(f"벽 {int(n)}줄 × 선폭 {w:g} = 두께 약 {n * w:.2f}mm")
+    print("설계지침 최소 벽 두께는 1.2mm입니다. " + REF)
+
+
+def cmd_topbottom(층높이="", 층수="", *_):
+    """topbottom 0.2 5 — 윗면·바닥 층 수와 층 높이로 두께."""
+    h, n = _num(층높이), _num(층수)
+    if not h or h <= 0 or not n or n <= 0:
+        return print("쓰는 법: topbottom 층높이 층수   예: topbottom 0.2 5")
+    print(f"{n:g}층 × {h:g}mm = 윗면·바닥 두께 {n * h:.2f}mm")
+    print("윗면이 매끈하려면 보통 0.8mm 이상, 물이 닿는 용기는 더 두껍게 하세요. " + REF)
+
+
+def cmd_overhang(각도="", *_):
+    """overhang 45 — 오버행 각도로 서포트 필요 여부 판단 안내."""
+    a = _num(각도)
+    if a is None or not (0 <= a <= 90):
+        return print("쓰는 법: overhang 각도(수직에서 벌어진 도, 0~90)   예: overhang 45")
+    if a <= 45:
+        msg = "대부분 서포트 없이 출력됩니다."
+    elif a <= 60:
+        msg = "표면이 거칠어질 수 있고 프린터·냉각에 따라 서포트가 필요할 수 있습니다."
+    else:
+        msg = "서포트가 필요하거나 방향을 바꾸는 편이 좋습니다. 수평 평면은 브릿지 거리를 확인하세요."
+    print(f"수직에서 {a:g}° 벌어진 면: {msg}")
+    print("흔히 45° 안팎을 기준으로 삼습니다. 프린터·냉각·재료마다 달라 시험 출력으로 확인하세요(check 명령). " + REF)
+
+
+# ------------------------------------------------------------------ 통신·영상 설비 계산
+def cmd_dbm(값="", *_):
+    """dbm 0 / dbm 10mW — dBm ↔ mW 변환."""
+    s = str(값).lower()
+    if not s:
+        return print("쓰는 법: dbm 20   (dBm→mW)  또는  dbm 100mw   (mW→dBm)")
+    if s.endswith("mw"):
+        mw = _num(s[:-2])
+        if not mw or mw <= 0:
+            return print("쓰는 법: dbm 100mw")
+        print(f"{mw:g}mW = {10 * math.log10(mw):.2f}dBm")
+    else:
+        d = _num(s)
+        if d is None:
+            return print("쓰는 법: dbm 20")
+        print(f"{d:g}dBm = {10 ** (d / 10):.4g}mW")
+    print("광·무선 수신 감도·손실 계산에 씁니다(3dB 감소 = 절반). " + REF)
+
+
+def cmd_bitrate(크기="", 속도="", *_):
+    """bitrate 500MB 100Mbps — 파일 크기와 속도로 전송 시간."""
+    import re as _re
+    mt = _re.fullmatch(r"([\d.]+)\s*(kb|mb|gb|tb)", str(크기).lower())
+    ms = _re.fullmatch(r"([\d.]+)\s*(kbps|mbps|gbps)", str(속도).lower())
+    if not mt or not ms:
+        return print("쓰는 법: bitrate 크기(KB|MB|GB|TB) 속도(Kbps|Mbps|Gbps)   예: bitrate 500MB 100Mbps")
+    size_bits = float(mt.group(1)) * {"kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12}[mt.group(2)] * 8
+    bps = float(ms.group(1)) * {"kbps": 1e3, "mbps": 1e6, "gbps": 1e9}[ms.group(2)]
+    if bps <= 0:
+        return print("속도는 0보다 커야 합니다.")
+    t = size_bits / bps
+    print(f"{크기} ÷ {속도} = 약 {t:.1f}초 ({t / 60:.1f}분), 실제는 오버헤드로 보통 10~30% 더 걸립니다")
+    print("저장 용량은 8비트=1바이트로 계산했습니다(1MB=1,000,000바이트 기준). " + REF)
+
+
+def cmd_cctv(대수="", 해상도Mbps="", 일수="", *_):
+    """cctv 16 4 30 — CCTV 대수·카메라당 Mbps·보관 일수로 필요한 저장 용량."""
+    n, b, d = _num(대수), _num(해상도Mbps), _num(일수)
+    if not n or not b or not d or min(n, b, d) <= 0:
+        return print("쓰는 법: cctv 대수 카메라당Mbps 보관일수   예: cctv 16 4 30   (상시 녹화 기준)")
+    tb = n * b * 1e6 / 8 * 86400 * d / 1e12
+    print(f"{n:g}대 × {b:g}Mbps × {d:g}일 상시 녹화 ≈ {tb:.2f}TB (여유 20% 더하면 {tb * 1.2:.2f}TB)")
+    print("움직임 녹화·압축 방식(H.265 등)에 따라 크게 줄 수 있습니다. 법정 보관 기준은 현행 확인. " + REF)
+
+
+def cmd_poe(*와트):
+    """poe 6.5 12.95 15.4 — PoE 장비 소비 전력 합과 스위치 예산 판단."""
+    w = []
+    for a in 와트:
+        v = _num(a)
+        if v is None or v <= 0:
+            return print("쓰는 법: poe 장비1W 장비2W …   예: poe 6.5 12.95 15.4")
+        w.append(v)
+    if not w:
+        return print("쓰는 법: poe 장비1W 장비2W …   예: poe 6.5 12.95 15.4")
+    s = sum(w)
+    print(f"장비 {len(w)}대 합계 {s:.2f}W → 스위치 PoE 예산은 최소 {s * 1.2:.1f}W(여유 20%) 이상으로 고르세요")
+    print("PoE 급전 등급(802.3af 15.4W / at 30W / bt 60·90W)과 케이블 길이(최대 100m)도 확인하세요. " + REF)
+
+
+def cmd_wavelen(주파수GHz="", *_):
+    """wavelen 2.4 — 주파수(GHz)로 파장·안테나 1/4 길이."""
+    f = _num(주파수GHz)
+    if not f or f <= 0:
+        return print("쓰는 법: wavelen 주파수GHz   예: wavelen 2.4")
+    lam = 299.792458 / f
+    print(f"{f:g}GHz: 파장 {lam:.1f}mm, 1/4 파장 안테나 {lam / 4:.1f}mm, 1/2 파장 {lam / 2:.1f}mm")
+    print("실제 안테나는 도체·유전체 영향으로 짧아집니다. 전파법 적합 인증이 필요한 제품은 별도 확인. " + REF)
+
+
+# ------------------------------------------------------------------ 변환·에너지
+def cmd_temp(값="", 단위="C", *_):
+    """temp 100 C — 섭씨·화씨·켈빈 변환."""
+    v = _num(값)
+    u = str(단위).upper().replace("℃", "C").replace("℉", "F")
+    if v is None or u not in ("C", "F", "K"):
+        return print("쓰는 법: temp 값 C|F|K   예: temp 200 C")
+    c = v if u == "C" else (v - 32) * 5 / 9 if u == "F" else v - 273.15
+    print(f"{c:.1f}℃ = {c * 9 / 5 + 32:.1f}℉ = {c + 273.15:.1f}K")
+    print("3D 프린트 노즐·베드 온도는 재료 사양서 기준을 따르세요. " + REF)
+
+
+def cmd_press(값="", 단위="bar", *_):
+    """press 6 bar — 압력 단위 변환(bar·MPa·kPa·psi·kgf/cm²)."""
+    v = _num(값)
+    f = {"bar": 1e5, "mpa": 1e6, "kpa": 1e3, "pa": 1.0, "psi": 6894.757, "kgf": 98066.5, "atm": 101325.0}
+    u = str(단위).lower().replace("kgf/cm²", "kgf").replace("kgf/cm2", "kgf")
+    if v is None or u not in f:
+        return print("쓰는 법: press 값 bar|MPa|kPa|Pa|psi|kgf|atm   예: press 6 bar")
+    pa = v * f[u]
+    print(f"{v:g}{단위} = {pa / 1e5:.4g}bar = {pa / 1e6:.4g}MPa = {pa / 1e3:.4g}kPa = {pa / 6894.757:.4g}psi = {pa / 98066.5:.4g}kgf/cm²")
+    print("게이지 압력과 절대 압력을 구분하세요. 압력 용기·배관은 법정 검사 기준을 확인. " + REF)
+
+
+def cmd_kwh(전력W="", 시간="", *_):
+    """kwh 1500 3.5 — 전력(W)과 사용 시간(h)으로 전력량(kWh)."""
+    w, h = _num(전력W), _num(시간)
+    if not w or not h or w <= 0 or h <= 0:
+        return print("쓰는 법: kwh 전력W 시간h   예: kwh 1500 3.5")
+    e = w * h / 1000
+    print(f"{w:g}W × {h:g}시간 = {e:.3f}kWh ({e * 3.6:.2f}MJ), 한 달 30일 매일 쓰면 {e * 30:.1f}kWh")
+    print("금액은 요금제·누진·시간대에 따라 달라 어림하지 않습니다. 정격 소비 전력 기준 계산입니다. " + REF)
+
+
+def cmd_aircon(평수="", *_):
+    """aircon 15 — 방 평수로 냉방 능력 어림(흔한 기준 약 평당 500~600W)."""
+    p = _num(평수)
+    if not p or p <= 0:
+        return print("쓰는 법: aircon 평수   예: aircon 15")
+    lo, hi = p * 450, p * 650
+    print(f"{p:g}평: 냉방 능력 약 {lo:.0f}~{hi:.0f}W (약 {lo * 3.412:.0f}~{hi * 3.412:.0f}BTU/h) 이상 권장")
+    print("단열·향·햇빛·사람 수·천장 높이에 따라 크게 달라지는 대략 값입니다. 설치 기준은 제조사·설비 전문가 확인. " + REF)
+
+
+def cmd_kmh(값="", 단위="kmh", *_):
+    """kmh 100 kmh — 속도 변환(km/h·m/s·mph·노트)."""
+    v = _num(값)
+    f = {"kmh": 1 / 3.6, "ms": 1.0, "mph": 0.44704, "knot": 0.514444, "kt": 0.514444}
+    u = str(단위).lower().replace("km/h", "kmh").replace("m/s", "ms")
+    if v is None or u not in f:
+        return print("쓰는 법: kmh 값 kmh|ms|mph|knot   예: kmh 100 kmh")
+    ms = v * f[u]
+    print(f"{v:g}{단위} = {ms * 3.6:.2f}km/h = {ms:.3f}m/s = {ms / 0.44704:.2f}mph = {ms / 0.514444:.2f}노트")
+    print("이송 속도는 mm/분, 컨베이어는 m/분이라 단위를 맞춰 보세요(m/분 = m/s × 60). " + REF)
+
+
+# ------------------------------------------------------------------ 체결·구조 간이 계산
+_WASH = {"M3": (3.2, 7, 0.5), "M4": (4.3, 9, 0.8), "M5": (5.3, 10, 1.0), "M6": (6.4, 12, 1.6),
+         "M8": (8.4, 16, 1.6), "M10": (10.5, 20, 2.0), "M12": (13.0, 24, 2.5)}
+
+
+def cmd_washer(나사="", *_):
+    """washer M6 — 평와셔 안지름·바깥지름·두께(ISO 7089 계열 흔한 값)."""
+    k = str(나사).upper()
+    if k not in _WASH:
+        return print("쓰는 법: washer M3|M4|M5|M6|M8|M10|M12   예: washer M6")
+    d1, d2, h = _WASH[k]
+    print(f"{k} 평와셔: 안지름 {d1:g}, 바깥지름 {d2:g}, 두께 {h:g} (mm)")
+    print("규격·등급(소형·대형)에 따라 다릅니다. 현행 KS B ISO 7089 등 원문 확인. " + REF)
+
+
+def cmd_shear(힘N="", 지름mm="", 개수="1", *_):
+    """shear 2000 6 2 — 핀·볼트 전단 응력(MPa)."""
+    F, d, n = _num(힘N), _num(지름mm), _num(개수)
+    if not F or not d or not n or min(F, d, n) <= 0:
+        return print("쓰는 법: shear 힘N 지름mm [개수]   예: shear 2000 6 2")
+    A = n * math.pi / 4 * d * d
+    print(f"{F:g}N ÷ (지름 {d:g}mm {n:g}개, 단면적 {A:.1f}mm²) = 전단 응력 약 {F / A:.1f}MPa")
+    print("한 면 전단 기준입니다(이중 전단이면 면 수를 곱해 개수에 넣으세요). 허용 응력은 재료·안전율로 정합니다. " + REF)
+
+
+def cmd_bearp(힘N="", 지름mm="", 두께mm="", *_):
+    """bearp 2000 6 4 — 구멍·핀 접촉 압력(지압 응력, MPa)."""
+    F, d, t = _num(힘N), _num(지름mm), _num(두께mm)
+    if not F or not d or not t or min(F, d, t) <= 0:
+        return print("쓰는 법: bearp 힘N 지름mm 두께mm   예: bearp 2000 6 4")
+    print(f"{F:g}N ÷ ({d:g}×{t:g}mm) = 지압 응력 약 {F / (d * t):.1f}MPa")
+    print("플라스틱 구멍은 지압에 약해 금속 와셔를 쓰거나 두께를 늘리세요. " + REF)
+
+
+def cmd_sf(강도="", 응력="", *_):
+    """sf 50 12 — 재료 강도와 걸리는 응력으로 안전율."""
+    S, s = _num(강도), _num(응력)
+    if not S or not s or S <= 0 or s <= 0:
+        return print("쓰는 법: sf 강도 응력   예: sf 50 12   (같은 단위, MPa)")
+    k = S / s
+    print(f"안전율 {S:g} ÷ {s:g} = {k:.2f}배 → {'여유 부족 (2배 미만)' if k < 2 else '2배 이상'}")
+    print("3D 프린트 부품은 적층 방향 약화·크리프로 이 값을 크게 낮춰 봐야 합니다. 안전과 관련되면 시험이 필요합니다. " + REF)
+
+
+def cmd_weld(다리길이="", 용접길이="", *_):
+    """weld 6 100 — 필릿 용접 목 두께·유효 단면적."""
+    a, L = _num(다리길이), _num(용접길이)
+    if not a or not L or a <= 0 or L <= 0:
+        return print("쓰는 법: weld 다리길이mm 용접길이mm   예: weld 6 100")
+    t = a / math.sqrt(2)
+    print(f"다리 {a:g}mm 필릿: 목 두께 약 {t:.2f}mm, 길이 {L:g}mm 유효 면적 약 {t * L:.1f}mm²")
+    print("끝부분(크레이터) 손실·허용 응력·검사는 용접 시방서와 전문가 확인. " + REF)
+
+
+# ------------------------------------------------------------------ 탱크·펌프·환기·좌굴
+def cmd_tank(지름cm="", 높이cm="", *_):
+    """tank 50 100 — 원통 탱크 용량(L)."""
+    d, h = _num(지름cm), _num(높이cm)
+    if not d or not h or d <= 0 or h <= 0:
+        return print("쓰는 법: tank 지름cm 높이cm   예: tank 50 100")
+    V = math.pi / 4 * d * d * h / 1000
+    print(f"지름 {d:g}cm × 높이 {h:g}cm 원통: 약 {V:.1f}L, 물 무게 약 {V:.0f}kg, 높이 1cm당 {math.pi / 4 * d * d / 1000:.2f}L")
+    print("벽 두께·바닥 형상(접시형 등)·여유 높이는 뺐습니다. 식품·식수용은 재질 인증 확인. " + REF)
+
+
+def cmd_fill(용량L="", 유량Lmin="", *_):
+    """fill 200 12 — 용량을 채우는 시간."""
+    V, q = _num(용량L), _num(유량Lmin)
+    if not V or not q or V <= 0 or q <= 0:
+        return print("쓰는 법: fill 용량L 유량L/분   예: fill 200 12")
+    t = V / q
+    print(f"{V:g}L ÷ {q:g}L/분 = 약 {t:.1f}분 ({t / 60:.2f}시간)")
+    print("수압이 변하면 유량도 변합니다. 넘침 방지 장치를 두세요. " + REF)
+
+
+def cmd_pump(유량Lmin="", 양정m="", 효율="0.5", *_):
+    """pump 30 10 0.5 — 펌프 유량·양정으로 필요한 동력(수동력·축동력)."""
+    q, H, e = _num(유량Lmin), _num(양정m), _num(효율)
+    if not q or not H or not e or min(q, H, e) <= 0 or e > 1:
+        return print("쓰는 법: pump 유량L/분 양정m [효율]   예: pump 30 10 0.5")
+    Pw = 1000 * 9.80665 * (q / 60000) * H
+    print(f"수동력 약 {Pw:.1f}W, 효율 {e:g}면 축동력 약 {Pw / e:.1f}W")
+    print("양정에는 높이 차 + 배관 손실(flow 참고)을 더해야 합니다. 모터는 이보다 20~30% 큰 것을 고르는 편입니다. " + REF)
+
+
+def cmd_vent(가로m="", 세로m="", 높이m="", 횟수h="6", *_):
+    """vent 5 4 2.4 6 — 방 환기 풍량(시간당 N회 기준)."""
+    a, b, h, n = _num(가로m), _num(세로m), _num(높이m), _num(횟수h)
+    if not a or not b or not h or not n or min(a, b, h, n) <= 0:
+        return print("쓰는 법: vent 가로m 세로m 높이m [시간당 횟수]   예: vent 5 4 2.4 6")
+    V = a * b * h
+    q = V * n
+    print(f"방 부피 {V:.1f}㎥ × 시간당 {n:g}회 = {q:.0f}㎥/h ({q / 60:.1f}㎥/분)")
+    print("필요 환기 횟수는 용도(주방·화장실·사무실)와 법규에 따라 다릅니다. 현행 설비 기준 확인. " + REF)
+
+
+def cmd_buckle(길이mm="", 폭mm="", 두께mm="", 탄성MPa="2500", *_):
+    """buckle 300 10 5 2500 — 눌리는 가는 기둥의 오일러 좌굴 하중(양끝 핀 지지)."""
+    L, b, t, E = _num(길이mm), _num(폭mm), _num(두께mm), _num(탄성MPa)
+    if not L or not b or not t or not E or min(L, b, t, E) <= 0:
+        return print("쓰는 법: buckle 길이mm 폭mm 두께mm [탄성MPa]   예: buckle 300 10 5 2500   (PLA 약 2500~3500)")
+    I = min(b, t) ** 3 * max(b, t) / 12
+    P = math.pi ** 2 * E * I / (L * L)
+    print(f"길이 {L:g}, 단면 {b:g}×{t:g}, E {E:g}MPa: 임계 좌굴 하중 약 {P:.0f}N (약 {P / 9.80665:.1f}kgf), 안전율 2 이상이면 {P / 2:.0f}N 이하만")
+    print("양끝이 고정이면 더 크고, 한쪽 자유면 1/4 수준입니다. 3D 프린트는 적층 방향·결함으로 더 낮을 수 있어 시험이 필요합니다. " + REF)
+
+
+# ------------------------------------------------------------------ 화면·카메라·영상
+def cmd_ppi(가로px="", 세로px="", 인치="", *_):
+    """ppi 1920 1080 24 — 해상도와 화면 대각선(인치)으로 화소 밀도·실제 가로세로."""
+    w, h, d = _num(가로px), _num(세로px), _num(인치)
+    if not w or not h or not d or min(w, h, d) <= 0:
+        return print("쓰는 법: ppi 가로px 세로px 대각선인치   예: ppi 1920 1080 24")
+    diag = math.hypot(w, h)
+    p = diag / d
+    W, H = w / diag * d * 25.4, h / diag * d * 25.4
+    print(f"{w:g}×{h:g}px, {d:g}인치: {p:.1f}ppi, 화면 실제 크기 약 {W:.0f}×{H:.0f}mm (화소 한 칸 {25.4 / p:.3f}mm)")
+    print("베젤(테두리)은 포함하지 않았습니다. " + REF)
+
+
+def cmd_aspect(가로="", 세로="", 새가로="", *_):
+    """aspect 1920 1080 1280 — 화면비와, 새 가로에 맞춘 세로."""
+    w, h = _num(가로), _num(세로)
+    if not w or not h or w <= 0 or h <= 0:
+        return print("쓰는 법: aspect 가로 세로 [새 가로]   예: aspect 1920 1080 1280")
+    g = math.gcd(int(round(w)), int(round(h)))
+    print(f"화면비 {int(round(w)) // g}:{int(round(h)) // g} (가로÷세로 = {w / h:.3f})")
+    nw = _num(새가로)
+    if nw and nw > 0:
+        print(f"가로 {nw:g}이면 세로 {nw * h / w:.1f} (비율 유지)")
+    print("정수가 아닌 값은 가장 가까운 정수로 보고 계산했습니다. " + REF)
+
+
+def cmd_fov(센서폭mm="", 초점거리mm="", *_):
+    """fov 36 50 — 센서 폭과 초점거리로 화각."""
+    s, f = _num(센서폭mm), _num(초점거리mm)
+    if not s or not f or s <= 0 or f <= 0:
+        return print("쓰는 법: fov 센서폭mm 초점거리mm   예: fov 36 50   (풀프레임 가로 36mm)")
+    a = 2 * math.degrees(math.atan(s / (2 * f)))
+    print(f"센서 {s:g}mm, 초점거리 {f:g}mm: 화각 약 {a:.1f}°")
+    print("센서의 가로·세로·대각선에 따라 값이 다릅니다(가로폭을 넣으면 가로 화각). " + REF)
+
+
+def cmd_throw(거리m="", 투사비="1.5", *_):
+    """throw 3 1.5 — 프로젝터 거리와 투사비로 화면 폭, 또는 원하는 폭(w뒤에 숫자)에 필요한 거리."""
+    s = str(거리m)
+    r = _num(투사비)
+    if not r or r <= 0:
+        return print("쓰는 법: throw 거리m [투사비]   예: throw 3 1.5   (원하는 폭으로 거리 구하기: throw w2 1.5)")
+    if s.lower().startswith("w"):
+        w = _num(s[1:])
+        if not w or w <= 0:
+            return print("예: throw w2 1.5  (화면 폭 2m)")
+        print(f"화면 폭 {w:g}m를 만들려면 투사 거리 약 {w * r:.2f}m (투사비 {r:g})")
+    else:
+        d = _num(s)
+        if not d or d <= 0:
+            return print("쓰는 법: throw 거리m [투사비]   예: throw 3 1.5")
+        print(f"거리 {d:g}m, 투사비 {r:g}: 화면 폭 약 {d / r:.2f}m (16:9면 높이 {d / r * 9 / 16:.2f}m, 대각선 {d / r * math.hypot(16, 9) / 16 / 0.0254:.0f}인치)")
+    print("투사비는 제품 사양서 값을 쓰세요. 줌 제품은 범위가 있습니다. " + REF)
+
+
+def cmd_frames(초="", fps="30", *_):
+    """frames 90 30 — 길이(초)와 fps로 프레임 수, 또는 프레임 수로 길이."""
+    t, f = _num(초), _num(fps)
+    if not t or not f or t <= 0 or f <= 0:
+        return print("쓰는 법: frames 초 fps   예: frames 90 30")
+    n = t * f
+    print(f"{t:g}초 × {f:g}fps = {n:.0f}프레임, 프레임 간격 {1000 / f:.1f}ms")
+    print("가변 프레임·드롭프레임(29.97) 영상은 실제와 조금 다를 수 있습니다. " + REF)
+
+
+# ------------------------------------------------------------------ 건축 마감·기초 물량
+def cmd_mortar(면적="", 두께mm="", *_):
+    """mortar 20 20 — 미장·바닥 모르타르 물량(1:3 기준 어림)."""
+    a, t = _num(면적), _num(두께mm)
+    if not a or not t or a <= 0 or t <= 0:
+        return print("쓰는 법: mortar 면적㎡ 두께mm   예: mortar 20 20")
+    v = a * t / 1000
+    vl = v * 1.1
+    kg = vl * 500
+    print(f"모르타르 약 {v:.2f}㎥ (손실 10% 포함 {vl:.2f}㎥): 시멘트 약 {kg:.0f}kg (40kg 포대 {math.ceil(kg / 40)}포), 모래 약 {vl * 1.1:.2f}㎥")
+    print("1:3 배합 어림(시멘트 약 500kg/㎥)이라 배합·현장 조건에 따라 다릅니다. 품셈은 현행 기준 확인. " + REF)
+
+
+def cmd_gravel(면적="", 두께mm="", 밀도="1.6", *_):
+    """gravel 10 100 1.6 — 자갈·골재 깔기 부피와 무게(톤)."""
+    a, t, d = _num(면적), _num(두께mm), _num(밀도)
+    if not a or not t or not d or min(a, t, d) <= 0:
+        return print("쓰는 법: gravel 면적㎡ 두께mm [밀도 t/㎥]   예: gravel 10 100 1.6")
+    v = a * t / 1000
+    print(f"부피 {v:.2f}㎥, 무게 약 {v * d:.2f}톤 (다짐·손실 20% 더하면 {v * 1.2:.2f}㎥ / {v * 1.2 * d:.2f}톤)")
+    print("골재 종류에 따라 밀도가 1.4~1.8t/㎥로 다릅니다. " + REF)
+
+
+def cmd_footing(길이m="", 폭m="", 높이m="", *_):
+    """footing 20 0.6 0.4 — 줄기초 콘크리트 물량."""
+    L, w, h = _num(길이m), _num(폭m), _num(높이m)
+    if not L or not w or not h or min(L, w, h) <= 0:
+        return print("쓰는 법: footing 길이m 폭m 높이m   예: footing 20 0.6 0.4")
+    v = L * w * h
+    print(f"콘크리트 {v:.2f}㎥ (할증 5% 포함 {v * 1.05:.2f}㎥), 레미콘 1대 6㎥ 기준 약 {v * 1.05 / 6:.1f}대")
+    print("철근·거푸집은 별도입니다. 기초 크기·깊이는 구조 설계와 지반 조건에 따릅니다. " + REF)
+
+
+def cmd_slab(두께mm="", *_):
+    """slab 150 — 철근콘크리트 슬래브 자중(고정하중)."""
+    t = _num(두께mm)
+    if not t or t <= 0:
+        return print("쓰는 법: slab 두께mm   예: slab 150")
+    kn = 24 * t / 1000
+    print(f"두께 {t:g}mm 철근콘크리트: 자중 약 {kn:.2f}kN/㎡ (약 {kn * 101.97:.0f}kgf/㎡)")
+    print("철근콘크리트 단위 중량 24kN/㎥ 기준입니다. 마감·활하중·구조 검토는 구조기술사 영역입니다. " + REF)
+
+
+def cmd_insul(두께mm="", 열전도율="0.035", *_):
+    """insul 100 0.035 — 단열재 한 겹의 열저항 R과 U값."""
+    t, k = _num(두께mm), _num(열전도율)
+    if not t or not k or t <= 0 or k <= 0:
+        return print("쓰는 법: insul 두께mm 열전도율W/mK   예: insul 100 0.035")
+    R = t / 1000 / k
+    print(f"두께 {t:g}mm, 열전도율 {k:g}: R {R:.2f}㎡K/W, 이 층만의 U {1 / R:.2f}W/㎡K")
+    print("벽 전체 U값은 다른 층·표면 열저항을 합해야 합니다(heatloss 참고). 단열 기준은 현행 건축물 에너지 기준 확인. " + REF)
+
+
+# ------------------------------------------------------------------ 가구·목공 현장
+def cmd_jae(가로mm="", 세로mm="", 길이mm="", *_):
+    """jae 100 100 3600 — 목재 부피를 ㎥와 재(才)로."""
+    a, b, c = _num(가로mm), _num(세로mm), _num(길이mm)
+    if not a or not b or not c or min(a, b, c) <= 0:
+        return print("쓰는 법: jae 가로mm 세로mm 길이mm   예: jae 100 100 3600")
+    v = a * b * c / 1e9
+    jae = v / 0.003339
+    print(f"{a:g}×{b:g}×{c:g}mm = {v:.4f}㎥ = 약 {jae:.1f}재 (1재 = 1치×1치×12자 ≈ 0.003339㎥)")
+    print("가격은 어림하지 않습니다. 실제 거래 치수(대패 전·후)는 업체에 확인하세요. " + REF)
+
+
+def cmd_shelf(전체높이mm="", 판개수="", 판두께mm="", *_):
+    """shelf 1800 5 18 — 윗판·밑판 포함 판 개수로 칸 높이."""
+    H, n, t = _num(전체높이mm), _num(판개수), _num(판두께mm)
+    if not H or not n or not t or n < 2 or min(H, t) <= 0:
+        return print("쓰는 법: shelf 전체높이mm 판개수(윗·밑판 포함, 2 이상) 판두께mm   예: shelf 1800 5 18")
+    n = int(n)
+    gap = (H - n * t) / (n - 1)
+    if gap <= 0:
+        return print("판이 너무 많거나 두꺼워 칸이 나오지 않습니다.")
+    print(f"판 {n}장 × {t:g}mm, 전체 {H:g}mm: 칸 {n - 1}개, 칸 안 높이 {gap:.1f}mm씩")
+    print("책 칸은 보통 250~350mm, 선반 가운데 처짐은 span과 재료를 확인하세요(beam). " + REF)
+
+
+def cmd_screwn(길이mm="", 간격mm="", *_):
+    """screwn 1200 200 — 한 줄에 박는 나사·못 개수(양끝 포함)."""
+    L, s = _num(길이mm), _num(간격mm)
+    if not L or not s or L <= 0 or s <= 0:
+        return print("쓰는 법: screwn 길이mm 간격mm   예: screwn 1200 200")
+    n = int(L // s) + 1
+    rest = L - (n - 1) * s
+    print(f"길이 {L:g}mm에 간격 {s:g}mm: 양끝 포함 {n}개 (남는 길이 {rest:g}mm)")
+    print("남는 길이가 크면 간격을 조금 줄여 균등 배치하세요(균등이면 간격 " + f"{L / (n - 1) if n > 1 else 0:.1f}mm). " + REF)
+
+
+def cmd_ergo(대상="", *_):
+    """ergo 책상 — 가구·인체 흔한 치수 범위."""
+    t = {
+        "의자": "의자 좌면 높이 400~450mm, 좌면 깊이 380~450mm, 등받이 높이 300~500mm",
+        "책상": "책상 높이 700~740mm, 깊이 600~750mm, 무릎 공간 높이 600mm 이상",
+        "싱크": "싱크대 상판 높이 850~900mm(키에 따라), 깊이 600mm 안팎",
+        "문": "문 통과 높이 2100mm 안팎, 폭 800~900mm(휠체어 유효 폭 800mm 이상)",
+        "난간": "난간 높이 900~1200mm(장소·법규별), 살 간격 100mm 이하",
+        "계단": "계단 챌판 150~180mm, 디딤판 260~300mm(법규별 현행 확인)",
+    }
+    if 대상 not in t:
+        return print("쓰는 법: ergo 의자|책상|싱크|문|난간|계단")
+    print(t[대상])
+    print("흔한 값 범위입니다. 용도·사용자·법규에 맞춰 현행 기준을 확인하세요. " + REF)
+
+
+def cmd_ladder(높이m="", *_):
+    """ladder 4 — 사다리를 벽에 기댈 때 바닥 이격(4:1 안내)."""
+    h = _num(높이m)
+    if not h or h <= 0:
+        return print("쓰는 법: ladder 기대는 높이m   예: ladder 4")
+    d = h / 4
+    ang = math.degrees(math.atan2(h, d))
+    print(f"벽에 기대는 높이 {h:g}m: 바닥에서 벽까지 약 {d:.2f}m 띄우기 (각도 약 {ang:.1f}°, 사다리 길이 약 {math.hypot(h, d):.2f}m 이상 + 위로 약 1m 여유)")
+    print("4:1 규칙은 일반 안내입니다. 현장 안전 기준·사다리 사양서를 우선하세요. " + REF)
+
+
+# ------------------------------------------------------------------ 구동·기구
+def cmd_chain(잇수1="", 잇수2="", 중심거리mm="", 피치mm="12.7", *_):
+    """chain 17 34 400 12.7 — 체인 링크 수(롤러체인 근사식)."""
+    n1, n2, c, p = _num(잇수1), _num(잇수2), _num(중심거리mm), _num(피치mm)
+    if not n1 or not n2 or not c or not p or min(n1, n2, c, p) <= 0:
+        return print("쓰는 법: chain 잇수1 잇수2 중심거리mm [피치mm]   예: chain 17 34 400 12.7")
+    L = 2 * c / p + (n1 + n2) / 2 + ((n2 - n1) / (2 * math.pi)) ** 2 * p / c
+    even = math.ceil(L / 2 - 1e-9) * 2
+    print(f"체인 길이 약 {L:.1f}링크 → 짝수 {even}링크 (피치 {p:g}mm, 체인 전체 약 {even * p:.0f}mm), 속도비 {max(n1, n2) / min(n1, n2):.2f}:1")
+    print("링크 수는 짝수로 쓰면 이음 링크가 편합니다. 실제 중심거리는 장력 조절 여유를 두세요. " + REF)
+
+
+def cmd_wheel(지름mm="", rpm="", *_):
+    """wheel 100 200 — 바퀴 지름과 회전수로 이동 속도."""
+    d, n = _num(지름mm), _num(rpm)
+    if not d or not n or d <= 0 or n <= 0:
+        return print("쓰는 법: wheel 지름mm rpm   예: wheel 100 200")
+    v = math.pi * d / 1000 * n / 60
+    print(f"지름 {d:g}mm, {n:g}rpm: {v:.3f}m/s = {v * 3.6:.2f}km/h")
+    print("미끄러짐·바퀴 변형은 반영하지 않았습니다. " + REF)
+
+
+def cmd_geartrain(*쌍):
+    """geartrain 20:60 15:45 — 기어열 총 감속비(구동:피동 잇수 쌍들)."""
+    r = 1.0
+    if not 쌍:
+        return print("쓰는 법: geartrain 구동:피동 구동:피동 …   예: geartrain 20:60 15:45")
+    for s in 쌍:
+        try:
+            a, b = (float(x) for x in str(s).split(":"))
+        except ValueError:
+            return print("쓰는 법: geartrain 20:60 15:45   (구동 잇수:피동 잇수)")
+        if a <= 0 or b <= 0:
+            return print("잇수는 0보다 커야 합니다.")
+        r *= b / a
+    print(f"총 감속비 {r:.2f}:1 (입력 {r:.2f}회전에 출력 1회전, 입력 1회전당 출력 {1 / r:.3f}회전)")
+    print("효율 손실·백래시는 반영하지 않았습니다. 3D 프린트 기어는 마모에 약합니다. " + REF)
+
+
+def cmd_crank(반지름mm="", rpm="", *_):
+    """crank 25 3000 — 크랭크 반지름으로 행정과 평균 피스톤 속도."""
+    r, n = _num(반지름mm), _num(rpm)
+    if not r or not n or r <= 0 or n <= 0:
+        return print("쓰는 법: crank 반지름mm rpm   예: crank 25 3000")
+    s = 2 * r
+    v = 2 * s / 1000 * n / 60
+    print(f"크랭크 반지름 {r:g}mm → 행정 {s:g}mm, {n:g}rpm에서 평균 속도 {v:.2f}m/s")
+    print("연결봉 각도에 따른 순간 속도는 평균과 다릅니다. " + REF)
+
+
+def cmd_motorsel(토크Nm="", rpm="", 안전율="1.5", *_):
+    """motorsel 2 1500 1.5 — 필요 토크·회전수로 모터 출력 어림."""
+    T, n, k = _num(토크Nm), _num(rpm), _num(안전율)
+    if not T or not n or not k or min(T, n, k) <= 0:
+        return print("쓰는 법: motorsel 토크N·m rpm [안전율]   예: motorsel 2 1500 1.5")
+    P = T * n * 2 * math.pi / 60
+    print(f"축 출력 {P:.0f}W, 안전율 {k:g}이면 약 {P * k:.0f}W 이상 모터를 보세요")
+    print("기동 토크·감속기 효율·듀티(연속/단속)는 별도 확인. " + REF)
+
+
+# ------------------------------------------------------------------ 메이커 전자 2
+def cmd_ldo(입력V="", 출력V="", 전류A="", *_):
+    """ldo 12 5 0.5 — 선형 레귤레이터 발열(W)과 효율."""
+    vi, vo, i = _num(입력V), _num(출력V), _num(전류A)
+    if not vi or not vo or not i or min(vi, vo, i) <= 0 or vo >= vi:
+        return print("쓰는 법: ldo 입력V 출력V 전류A   예: ldo 12 5 0.5   (입력이 출력보다 커야 함)")
+    p = (vi - vo) * i
+    print(f"발열 {p:.2f}W, 효율 약 {vo / vi * 100:.0f}% → 열이 {'많아 방열판 또는 스위칭 레귤레이터 권장' if p > 1 else '크지 않음'}")
+    print("작은 TO-220 칩은 방열판 없이 약 1W 안팎까지가 흔한 한계입니다. 데이터시트의 열저항을 확인하세요. " + REF)
+
+
+def cmd_fuse(전류A="", *_):
+    """fuse 5 — 정상 전류로 퓨즈 정격 고르기(1.25배 이상 다음 표준값)."""
+    a = _num(전류A)
+    if not a or a <= 0:
+        return print("쓰는 법: fuse 정상전류A   예: fuse 5")
+    std = [0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30, 40, 50, 60]
+    need = a * 1.25
+    pick = next((x for x in std if x >= need - 1e-9), None)
+    if pick is None:
+        return print(f"{need:.1f}A 이상 필요: 표준 목록(60A)을 넘습니다. 별도 선정이 필요합니다.")
+    print(f"정상 {a:g}A × 1.25 = {need:.2f}A 이상 → 흔한 표준 정격 {pick:g}A")
+    print("배선 허용 전류보다 작아야 합니다(amps·wire 참고). 전압·차단 용량·지연형 여부는 전문가 확인. " + REF)
+
+
+def cmd_cap(용량uF="", 전압V="", *_):
+    """cap 1000 12 — 커패시터에 저장된 에너지."""
+    c, v = _num(용량uF), _num(전압V)
+    if not c or not v or c <= 0 or v <= 0:
+        return print("쓰는 법: cap 용량uF 전압V   예: cap 1000 12")
+    e = 0.5 * c * 1e-6 * v * v
+    print(f"{c:g}uF, {v:g}V: 저장 에너지 {e:.3f}J, 전하 {c * v / 1000:.2f}mC")
+    print("큰 용량·고전압 커패시터는 감전·단락 위험이 있습니다. 내압은 사용 전압의 1.5~2배 이상으로 고르세요. " + REF)
+
+
+def cmd_ledrow(전원V="", LEDV="", *_):
+    """ledrow 12 3.2 — 한 줄에 직렬로 달 수 있는 LED 수와 남는 전압."""
+    v, f = _num(전원V), _num(LEDV)
+    if not v or not f or v <= 0 or f <= 0:
+        return print("쓰는 법: ledrow 전원V LED전압V   예: ledrow 12 3.2")
+    n = int(v // f)
+    if n < 1:
+        return print("전원 전압이 LED 한 개의 순방향 전압보다 낮습니다.")
+    print(f"{n}개 직렬 (LED 합계 {n * f:.1f}V, 남는 전압 {v - n * f:.1f}V → 이 전압을 저항이 감당: resistor 참고)")
+    print("전원 전압이 변하면(배터리 방전·충전 상태) 여유를 두세요. " + REF)
+
+
+def cmd_uart(보레이트="", 바이트="", *_):
+    """uart 115200 1000 — 시리얼 전송 속도와 걸리는 시간(8N1)."""
+    b, n = _num(보레이트), _num(바이트)
+    if not b or b <= 0:
+        return print("쓰는 법: uart 보레이트 [바이트수]   예: uart 115200 1000")
+    bps = b / 10
+    s = f"8N1(1바이트 = 10비트): {bps:.0f}바이트/초"
+    if n and n > 0:
+        s += f", {n:g}바이트는 약 {n / bps:.3f}초"
+    print(s)
+    print("프로토콜 오버헤드·대기시간은 반영하지 않았습니다. " + REF)
+
+
+# ------------------------------------------------------------------ 기본 물리·도형 2
+_DENS = {"철": 7.85, "강": 7.85, "스텐": 7.93, "알루미늄": 2.70, "구리": 8.96, "황동": 8.5, "납": 11.34,
+         "ABS": 1.04, "PLA": 1.24, "PETG": 1.27, "아크릴": 1.18, "나무": 0.5, "콘크리트": 2.4, "물": 1.0}
+
+
+def cmd_mass(재료="", 부피cm3="", *_):
+    """mass 철 100 — 재료와 부피(㎤)로 무게."""
+    d = _DENS.get(str(재료).upper() if str(재료).isascii() else 재료)
+    v = _num(부피cm3)
+    if d is None or not v or v <= 0:
+        return print("쓰는 법: mass 재료 부피cm3   예: mass 철 100   재료: " + " ".join(_DENS))
+    g = d * v
+    print(f"{재료} {v:g}cm³ (밀도 {d:g}g/cm³) = {g:.1f}g ({g / 1000:.3f}kg)")
+    print("밀도는 흔한 값이고 합금·채움률에 따라 다릅니다(3D 프린트는 채움%를 곱해 보세요). " + REF)
+
+
+def _pts(args):
+    pts = []
+    for a in args:
+        try:
+            x, y = (float(t) for t in str(a).split(","))
+        except ValueError:
+            return None
+        pts.append((x, y))
+    return pts if len(pts) >= 3 else None
+
+
+def cmd_centroid(*꼭짓점):
+    """centroid 0,0 4,0 4,3 0,3 — 다각형 무게중심(도심)과 넓이."""
+    p = _pts(꼭짓점)
+    if p is None:
+        return print("쓰는 법: centroid x,y x,y x,y …   예: centroid 0,0 4,0 4,3 0,3  (3점 이상, 순서대로)")
+    a = cx = cy = 0.0
+    for i in range(len(p)):
+        x0, y0 = p[i]
+        x1, y1 = p[(i + 1) % len(p)]
+        c = x0 * y1 - x1 * y0
+        a += c
+        cx += (x0 + x1) * c
+        cy += (y0 + y1) * c
+    a /= 2
+    if abs(a) < 1e-12:
+        return print("넓이가 0이라 도심을 구할 수 없습니다(점이 한 줄에 있음).")
+    cx /= 6 * a
+    cy /= 6 * a
+    print(f"도심 ({cx:.2f}, {cy:.2f}), 넓이 {abs(a):.2f}")
+    print("모양이 스스로 꼬이지(교차하지) 않게 순서대로 넣으세요. " + REF)
+
+
+def cmd_perim(*꼭짓점):
+    """perim 0,0 4,0 4,3 0,3 — 다각형 둘레."""
+    p = _pts(꼭짓점)
+    if p is None:
+        return print("쓰는 법: perim x,y x,y x,y …   예: perim 0,0 4,0 4,3 0,3")
+    L = sum(math.hypot(p[i][0] - p[(i + 1) % len(p)][0], p[i][1] - p[(i + 1) % len(p)][1]) for i in range(len(p)))
+    print(f"둘레 {L:.2f} (점 {len(p)}개, 닫힌 도형 기준)")
+    print("마지막 점에서 첫 점으로 이어 계산했습니다. " + REF)
+
+
+def cmd_tilt(각도="", 마찰계수="", *_):
+    """tilt 30 0.5 — 경사면에서 물건이 미끄러지는지."""
+    a, mu = _num(각도), _num(마찰계수)
+    if a is None or not mu or not (0 <= a < 90) or mu <= 0:
+        return print("쓰는 법: tilt 경사각도 마찰계수   예: tilt 30 0.5")
+    lim = math.degrees(math.atan(mu))
+    if a > lim:
+        msg = "미끄러집니다"
+    else:
+        msg = "미끄러지지 않습니다(정지 마찰 기준)"
+    print(f"경사 {a:g}°, 마찰계수 {mu:g}: 한계 각도 {lim:.1f}° → {msg}")
+    print("진동·젖음·표면 상태로 마찰계수는 크게 변합니다. 안전과 관련되면 시험이 필요합니다. " + REF)
+
+
+def cmd_friction(질량kg="", 마찰계수="", *_):
+    """friction 20 0.4 — 평면 위 물건을 밀 때 필요한 힘(마찰력)."""
+    m, mu = _num(질량kg), _num(마찰계수)
+    if not m or not mu or m <= 0 or mu <= 0:
+        return print("쓰는 법: friction 질량kg 마찰계수   예: friction 20 0.4")
+    N = m * 9.80665
+    print(f"수직 하중 {N:.1f}N, 마찰력 약 {mu * N:.1f}N (약 {mu * m:.1f}kgf) — 움직이기 시작하는 힘은 이보다 큽니다")
+    print("정지 마찰이 운동 마찰보다 큽니다. 마찰계수는 재질·표면에 따라 달라 시험값 확인. " + REF)
+
+
+# ------------------------------------------------------------------ 현장 잡계산
+def cmd_pallet(박스가로="", 박스세로="", 박스높이="", 팔레트가로="1100", 팔레트세로="1100", 쌓기높이="1500", *_):
+    """pallet 300 200 150 — 팔레트 한 장에 쌓을 수 있는 박스 수(mm)."""
+    a, b, h, pw, pd, H = (_num(x) for x in (박스가로, 박스세로, 박스높이, 팔레트가로, 팔레트세로, 쌓기높이))
+    if not a or not b or not h or not pw or not pd or not H or min(a, b, h, pw, pd, H) <= 0:
+        return print("쓰는 법: pallet 박스가로 박스세로 박스높이 [팔레트가로 세로 쌓기높이] (mm)   예: pallet 300 200 150")
+    one = int(pw // a) * int(pd // b)
+    two = int(pw // b) * int(pd // a)
+    per = max(one, two)
+    layers = int(H // h)
+    print(f"팔레트 {pw:g}×{pd:g}mm에 층당 {per}개 × {layers}층 = {per * layers}개 (쌓기 높이 {H:g}mm 기준)")
+    print("단순 격자 배치 기준(엇갈려 쌓기 미반영). 팔레트 자체 높이·허용 하중은 별도 확인. " + REF)
+
+
+def cmd_rope(하중kg="", 안전율="5", *_):
+    """rope 100 5 — 로프·슬링 필요 파단 하중(안전율 포함)."""
+    m, k = _num(하중kg), _num(안전율)
+    if not m or not k or m <= 0 or k <= 0:
+        return print("쓰는 법: rope 하중kg [안전율]   예: rope 100 5")
+    N = m * 9.80665 * k
+    print(f"{m:g}kg에 안전율 {k:g}: 파단 하중 약 {N:.0f}N (약 {N / 9.80665:.0f}kgf) 이상 로프·고리·매듭 부위를 고르세요")
+    print("매듭·꺾임·마모로 강도가 크게 떨어집니다. 사람이 매달리거나 들어 올리는 용도는 전문가 확인. " + REF)
+
+
+def cmd_helix(지름mm="", 높이mm="", 회전수="", *_):
+    """helix 100 300 3 — 나선(스프링·나선계단 핸드레일)의 펼친 길이."""
+    d, h, n = _num(지름mm), _num(높이mm), _num(회전수)
+    if not d or not h or not n or min(d, h, n) <= 0:
+        return print("쓰는 법: helix 지름mm 높이mm 회전수   예: helix 100 300 3")
+    L = math.hypot(math.pi * d * n, h)
+    print(f"지름 {d:g}mm, 높이 {h:g}mm, {n:g}바퀴: 길이 {L:.1f}mm (기울기 약 {math.degrees(math.atan2(h / n, math.pi * d)):.1f}°)")
+    print("지름은 길이를 재는 중심선 기준입니다. " + REF)
+
+
+def cmd_note(반음="", *_):
+    """note 12 — 기준음(라 440Hz)에서 반음 수만큼 떨어진 음의 주파수."""
+    n = _num(반음)
+    if n is None:
+        return print("쓰는 법: note 반음수(기준 라4=440Hz에서 위는 +, 아래는 -)   예: note 12")
+    f = 440 * 2 ** (n / 12)
+    print(f"반음 {n:g}개 차이: {f:.1f}Hz (파장 약 {343 / f * 100:.1f}cm, 공기 중 343m/s 기준)")
+    print("평균율 기준입니다. 악기 튜닝 기준(A=440/442)은 쓰는 곳에 맞추세요. " + REF)
+
+
+def cmd_moment(힘N="", 거리mm="", *_):
+    """moment 200 500 — 힘×거리 = 모멘트(N·m)."""
+    F, d = _num(힘N), _num(거리mm)
+    if not F or not d or F <= 0 or d <= 0:
+        return print("쓰는 법: moment 힘N 거리mm   예: moment 200 500")
+    M = F * d / 1000
+    print(f"{F:g}N × {d:g}mm = {M:.1f}N·m (약 {M / 9.80665:.2f}kgf·m)")
+    print("힘 방향이 팔과 수직일 때의 값입니다. 볼트 조임 토크는 torque 참고. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1244,6 +2608,128 @@ def 자체시험():
         cmd_tile("10", "300", "600", "3")
         cmd_paint("50", "10", "2")
         cmd_brick("20", "0.5B")
+        cmd_lumber("90", "90", "3000")
+        cmd_flow("50", "1.5")
+        cmd_wire("50", "10", "2.5", "220")
+        cmd_amps("2000", "220")
+        cmd_roof("6", "4")
+        cmd_belt("100", "50", "300")
+        cmd_strip("5", "14.4", "12")
+        cmd_solar("400", "3.5")
+        cmd_filament("1.75", "100m", "PLA")
+        cmd_filament("1.75", "1000g", "PLA")
+        cmd_flowrate("0.4", "0.2", "150")
+        cmd_stepsmm("200", "16", "20", "2")
+        cmd_stepsmm("200", "16", "8")
+        cmd_ramp("600", "12")
+        cmd_baluster("3", "100", "20")
+        cmd_stud("4", "450")
+        cmd_drywall("20")
+        cmd_ohm("12", "2")
+        cmd_rc("10000", "100")
+        cmd_tapdrill("M6")
+        cmd_feed("2","3000","0.03")
+        cmd_lever("100","300","100")
+        cmd_pressure("50","6")
+        cmd_power("2","3000")
+        cmd_servo("10","5")
+        cmd_angle("3","4")
+        cmd_diag("3000","4000")
+        cmd_circle("100")
+        cmd_divide("1000","7")
+        cmd_heatloss("10","1.0","20")
+        cmd_lux("3000","10")
+        cmd_lights("20","300","800","0.6")
+        cmd_heat("10","40","2000")
+        cmd_drop("1")
+        cmd_lead("8","300")
+        cmd_trace("1","1","10")
+        cmd_charge("2000","500")
+        cmd_awg("18")
+        cmd_deck("10","140","5","3600")
+        cmd_joist("4","400")
+        cmd_rain("100","100")
+        cmd_shadow("2","30")
+        cmd_wallpaper("20","2.4")
+        cmd_flooring("20","2.4")
+        cmd_rpar("100","220")
+        cmd_rser("100","220")
+        cmd_vdiv("12","10000","4700")
+        cmd_timer555("1000","10000","1")
+        cmd_pwm("50","12")
+        cmd_mix("300","2:1")
+        cmd_ratio("10","25","40")
+        cmd_percent("80","100")
+        cmd_avg("50.1","50.3","49.9","50.2")
+        cmd_hours("1h30m","45m","2h")
+        cmd_polygon("6","20")
+        cmd_sector("50","90")
+        cmd_ellipse("100","60")
+        cmd_hexnut("10")
+        cmd_cylwall("50","40","30")
+        cmd_fitcount("220","220","50","40","5")
+        cmd_nozzle("0.4")
+        cmd_walls("0.45","3")
+        cmd_walls("0.45","1.2mm")
+        cmd_topbottom("0.2","5")
+        cmd_overhang("45")
+        cmd_dbm("20")
+        cmd_dbm("100mw")
+        cmd_bitrate("500MB","100Mbps")
+        cmd_cctv("16","4","30")
+        cmd_poe("6.5","12.95","15.4")
+        cmd_wavelen("2.4")
+        cmd_temp("200","C")
+        cmd_press("6","bar")
+        cmd_kwh("1500","3.5")
+        cmd_aircon("15")
+        cmd_kmh("100","kmh")
+        cmd_washer("M6")
+        cmd_shear("2000","6","2")
+        cmd_bearp("2000","6","4")
+        cmd_sf("50","12")
+        cmd_weld("6","100")
+        cmd_tank("50","100")
+        cmd_fill("200","12")
+        cmd_pump("30","10","0.5")
+        cmd_vent("5","4","2.4","6")
+        cmd_buckle("300","10","5","2500")
+        cmd_ppi("1920","1080","24")
+        cmd_aspect("1920","1080","1280")
+        cmd_fov("36","50")
+        cmd_throw("3","1.5")
+        cmd_throw("w2","1.5")
+        cmd_frames("90","30")
+        cmd_mortar("20","20")
+        cmd_gravel("10","100","1.6")
+        cmd_footing("20","0.6","0.4")
+        cmd_slab("150")
+        cmd_insul("100","0.035")
+        cmd_jae("100","100","3600")
+        cmd_shelf("1800","5","18")
+        cmd_screwn("1200","200")
+        cmd_ergo("책상")
+        cmd_ladder("4")
+        cmd_chain("17","34","400","12.7")
+        cmd_wheel("100","200")
+        cmd_geartrain("20:60","15:45")
+        cmd_crank("25","3000")
+        cmd_motorsel("2","1500","1.5")
+        cmd_ldo("12","5","0.5")
+        cmd_fuse("5")
+        cmd_cap("1000","12")
+        cmd_ledrow("12","3.2")
+        cmd_uart("115200","1000")
+        cmd_mass("철","100")
+        cmd_centroid("0,0","4,0","4,3","0,3")
+        cmd_perim("0,0","4,0","4,3","0,3")
+        cmd_tilt("30","0.5")
+        cmd_friction("20","0.4")
+        cmd_pallet("300","200","150")
+        cmd_rope("100","5")
+        cmd_helix("100","300","3")
+        cmd_note("12")
+        cmd_moment("200","500")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1291,7 +2777,128 @@ def 자체시험():
     assert "약 55장, 로스 10% 더하면 61장" in text, "tile이 다릅니다"
     assert "약 10.0리터" in text, "paint가 다릅니다"
     assert "약 1500매, 로스 5% 더하면 1575매" in text, "brick이 다릅니다"
+    assert "약 7.3재" in text, "lumber가 다릅니다"
+    assert "약 176.7 L/분" in text, "flow가 다릅니다"
+    assert "전압강하 약 7.0V (3.2%)" in text, "wire가 다릅니다"
+    assert "= 약 9.1A" in text, "amps가 다릅니다"
+    assert "높이 1.20m" in text, "roof가 다릅니다"
+    assert "약 837.7mm" in text, "belt가 다릅니다"
+    assert "총 72W, 12V면 6.0A" in text, "strip이 다릅니다"
+    assert "하루 약 1050Wh" in text, "solar가 다릅니다"
+    assert "100m ≈ 무게 약 298g" in text, "filament가 다릅니다"
+    assert "= 12.0 mm³/s" in text, "flowrate가 다릅니다"
+    assert "80.00 스텝/mm" in text and "400.00 스텝/mm" in text, "stepsmm이 다릅니다"
+    assert "수평 길이 7200mm" in text, "ramp가 다릅니다"
+    assert "세로 살 25개" in text, "baluster가 다릅니다"
+    assert "스터드 약 10개" in text, "stud가 다릅니다"
+    assert "약 13장, 로스 10% 더하면 14장" in text, "drywall이 다릅니다"
+    assert "저항 6.00Ω, 전력 24.00W" in text, "ohm이 다릅니다"
+    assert "시정수 1초" in text, "rc가 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
+    assert '탭 밑구멍 약 5mm' in text, 'tapdrill이 다릅니다'
+    assert '이송속도 180 mm/분' in text, 'feed이 다릅니다'
+    assert '출력 300.0N' in text, 'lever이 다릅니다'
+    assert '힘 약 1178N' in text, 'pressure이 다릅니다'
+    assert '축 출력 약 628W' in text, 'power이 다릅니다'
+    assert '약 2.00kgf (19.6N)' in text, 'servo이 다릅니다'
+    assert '각도 36.87°' in text, 'angle이 다릅니다'
+    assert '대각선 5000.00' in text, 'diag이 다릅니다'
+    assert '둘레 314.16, 넓이 7853.98' in text, 'circle이 다릅니다'
+    assert '7등분: 간격 142.857' in text, 'divide이 다릅니다'
+    assert '열손실 약 200W' in text, 'heatloss이 다릅니다'
+    assert '평균 약 300lx' in text, 'lux이 다릅니다'
+    assert '= 12.5 → 13개' in text, 'lights이 다릅니다'
+    assert '약 14.0분' in text, 'heat이 다릅니다'
+    assert '약 4.43m/s' in text, 'drop이 다릅니다'
+    assert '= 2400 mm/분' in text, 'lead이 다릅니다'
+    assert '배선 폭 약 0.30mm' in text, 'trace이 다릅니다'
+    assert '약 4.8시간' in text, 'charge이 다릅니다'
+    assert '지름 약 1.024mm, 단면적 약 0.823mm²' in text, 'awg이 다릅니다'
+    assert '약 20장, 로스 5% 더하면 21장' in text, 'deck이 다릅니다'
+    assert '장선 약 11개' in text, 'joist이 다릅니다'
+    assert '분당 약 166.7L' in text, 'rain이 다릅니다'
+    assert '그림자 길이 약 3.46m' in text, 'shadow이 다릅니다'
+    assert '약 8롤, 로스 10% 더하면 8롤' in text, 'wallpaper이 다릅니다'
+    assert '→ 9박스' in text, 'flooring이 다릅니다'
+    assert '병렬 합성 약 68.75Ω' in text, 'rpar이 다릅니다'
+    assert '직렬 합성 320.00Ω' in text, 'rser이 다릅니다'
+    assert '출력 약 3.837V' in text, 'vdiv이 다릅니다'
+    assert '주파수 약 68.6Hz' in text, 'timer555이 다릅니다'
+    assert '평균 전압 약 6.00V' in text, 'pwm이 다릅니다'
+    assert 'A 200.0, B 100.0' in text, 'mix이 다릅니다'
+    assert '= 40 : 100.000' in text, 'ratio이 다릅니다'
+    assert '+25.00% (증가)' in text, 'percent이 다릅니다'
+    assert '평균 50.1250' in text, 'avg이 다릅니다'
+    assert '합계 4시간 15분' in text, 'hours이 다릅니다'
+    assert '외접원 지름 40.000' in text, 'polygon이 다릅니다'
+    assert '호 길이 78.540' in text, 'sector이 다릅니다'
+    assert '넓이 4712.39' in text, 'ellipse이 다릅니다'
+    assert '대각(꼭짓점 사이) 약 11.547' in text, 'hexnut이 다릅니다'
+    assert '부피 21205.8' in text, 'cylwall이 다릅니다'
+    assert '최대 20개' in text, 'fitcount이 다릅니다'
+    assert '선폭 흔히 0.40~0.48mm' in text, 'nozzle이 다릅니다'
+    assert '두께 약 1.35mm' in text, 'walls이 다릅니다'
+    assert '벽 3줄 필요' in text, 'walls2이 다릅니다'
+    assert '두께 1.00mm' in text, 'topbottom이 다릅니다'
+    assert '대부분 서포트 없이' in text, 'overhang이 다릅니다'
+    assert '20dBm = 100mW' in text, 'dbm이 다릅니다'
+    assert '100mW = 20.00dBm' in text, 'dbm2이 다릅니다'
+    assert '약 40.0초' in text, 'bitrate이 다릅니다'
+    assert '≈ 20.74TB' in text, 'cctv이 다릅니다'
+    assert '합계 34.85W' in text, 'poe이 다릅니다'
+    assert '파장 124.9mm' in text, 'wavelen이 다릅니다'
+    assert '200.0℃ = 392.0℉ = 473.1K' in text, 'temp이 다릅니다'
+    assert '87.02psi' in text, 'press이 다릅니다'
+    assert '= 5.250kWh' in text, 'kwh이 다릅니다'
+    assert '냉방 능력 약 6750~9750W' in text, 'aircon이 다릅니다'
+    assert '27.778m/s' in text, 'kmh이 다릅니다'
+    assert 'M6 평와셔: 안지름 6.4, 바깥지름 12, 두께 1.6' in text, 'washer이 다릅니다'
+    assert '전단 응력 약 35.4MPa' in text, 'shear이 다릅니다'
+    assert '지압 응력 약 83.3MPa' in text, 'bearp이 다릅니다'
+    assert '안전율 50 ÷ 12 = 4.17배' in text, 'sf이 다릅니다'
+    assert '목 두께 약 4.24mm' in text, 'weld이 다릅니다'
+    assert '약 196.3L' in text, 'tank이 다릅니다'
+    assert '약 16.7분' in text, 'fill이 다릅니다'
+    assert '수동력 약 49.0W' in text, 'pump이 다릅니다'
+    assert '= 288㎥/h' in text, 'vent이 다릅니다'
+    assert '임계 좌굴 하중 약 29N' in text, 'buckle이 다릅니다'
+    assert '91.8ppi' in text, 'ppi이 다릅니다'
+    assert '화면비 16:9' in text, 'aspect이 다릅니다'
+    assert '세로 720.0' in text, 'aspect2이 다릅니다'
+    assert '화각 약 39.6°' in text, 'fov이 다릅니다'
+    assert '화면 폭 약 2.00m' in text, 'throw이 다릅니다'
+    assert '투사 거리 약 3.00m' in text, 'throw2이 다릅니다'
+    assert '= 2700프레임' in text, 'frames이 다릅니다'
+    assert '(40kg 포대 6포)' in text, 'mortar이 다릅니다'
+    assert '부피 1.00㎥, 무게 약 1.60톤' in text, 'gravel이 다릅니다'
+    assert '콘크리트 4.80㎥ (할증 5% 포함 5.04㎥)' in text, 'footing이 다릅니다'
+    assert '자중 약 3.60kN/㎡' in text, 'slab이 다릅니다'
+    assert 'R 2.86㎡K/W' in text, 'insul이 다릅니다'
+    assert '약 10.8재' in text, 'jae이 다릅니다'
+    assert '칸 안 높이 427.5mm' in text, 'shelf이 다릅니다'
+    assert '양끝 포함 7개' in text, 'screwn이 다릅니다'
+    assert '책상 높이 700~740mm' in text, 'ergo이 다릅니다'
+    assert '바닥에서 벽까지 약 1.00m' in text, 'ladder이 다릅니다'
+    assert '짝수 90링크' in text, 'chain이 다릅니다'
+    assert '3.77km/h' in text, 'wheel이 다릅니다'
+    assert '총 감속비 9.00:1' in text, 'geartrain이 다릅니다'
+    assert '평균 속도 5.00m/s' in text, 'crank이 다릅니다'
+    assert '약 471W' in text, 'motorsel이 다릅니다'
+    assert '발열 3.50W' in text, 'ldo이 다릅니다'
+    assert '표준 정격 7.5A' in text, 'fuse이 다릅니다'
+    assert '저장 에너지 0.072J' in text, 'cap이 다릅니다'
+    assert '3개 직렬' in text, 'ledrow이 다릅니다'
+    assert '11520바이트/초' in text, 'uart이 다릅니다'
+    assert '= 785.0g' in text, 'mass이 다릅니다'
+    assert '도심 (2.00, 1.50), 넓이 12.00' in text, 'centroid이 다릅니다'
+    assert '둘레 14.00' in text, 'perim이 다릅니다'
+    assert '→ 미끄러집니다' in text, 'tilt이 다릅니다'
+    assert '마찰력 약 78.5N' in text, 'friction이 다릅니다'
+    assert '층당 15개 × 10층 = 150개' in text, 'pallet이 다릅니다'
+    assert '파단 하중 약 4903N (약 500kgf)' in text, 'rope이 다릅니다'
+    assert '길이 989.1mm' in text, 'helix이 다릅니다'
+    assert '880.0Hz' in text, 'note이 다릅니다'
+    assert '= 100.0N·m' in text, 'moment이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
