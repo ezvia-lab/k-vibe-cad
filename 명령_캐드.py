@@ -1759,6 +1759,63 @@ def cmd_hours(*시간):
     print("슬라이서 출력 시간은 가속·냉각에 따라 실제와 차이가 날 수 있습니다. " + REF)
 
 
+# ------------------------------------------------------------------ 도형 계산 더
+def cmd_polygon(변수="", 한변="", *_):
+    """polygon 6 20 — 정n각형 한 변 길이로 넓이·외접원·내접원."""
+    n, s = _num(변수), _num(한변)
+    if not n or not s or n < 3 or s <= 0 or int(n) != n:
+        return print("쓰는 법: polygon 변수 한변길이   예: polygon 6 20")
+    n = int(n)
+    R = s / (2 * math.sin(math.pi / n))
+    r = s / (2 * math.tan(math.pi / n))
+    A = n * s * r / 2
+    print(f"정{n}각형 한 변 {s:g}: 외접원 지름 {2 * R:.3f}, 내접원 지름(대변 거리) {2 * r:.3f}, 넓이 {A:.2f}, 한 각 {(n - 2) * 180 / n:.1f}°")
+    print("육각 볼트 머리의 대변·대각 치수는 spec 사전 값을 쓰세요. " + REF)
+
+
+def cmd_sector(반지름="", 각도="", *_):
+    """sector 50 90 — 부채꼴 호 길이·넓이·현 길이."""
+    r, a = _num(반지름), _num(각도)
+    if not r or not a or r <= 0 or not (0 < a <= 360):
+        return print("쓰는 법: sector 반지름 각도(도)   예: sector 50 90")
+    th = math.radians(a)
+    print(f"반지름 {r:g}, {a:g}°: 호 길이 {r * th:.3f}, 부채꼴 넓이 {r * r * th / 2:.2f}, 현 길이 {2 * r * math.sin(th / 2):.3f}, 활꼴 높이 {r * (1 - math.cos(th / 2)):.3f}")
+    print("원뿔 전개도(부채꼴) 반지름·각도 계산에도 쓸 수 있습니다. " + REF)
+
+
+def cmd_ellipse(장축="", 단축="", *_):
+    """ellipse 100 60 — 타원 넓이와 둘레(라마누잔 근사)."""
+    a, b = _num(장축), _num(단축)
+    if not a or not b or a <= 0 or b <= 0:
+        return print("쓰는 법: ellipse 장축지름 단축지름   예: ellipse 100 60")
+    a, b = a / 2, b / 2
+    h = ((a - b) / (a + b)) ** 2
+    C = math.pi * (a + b) * (1 + 3 * h / (10 + math.sqrt(4 - 3 * h)))
+    print(f"넓이 {math.pi * a * b:.2f}, 둘레 약 {C:.2f}")
+    print("둘레는 근사식이라 오차가 아주 작지만 정확한 값은 아닙니다. " + REF)
+
+
+def cmd_hexnut(대변="", *_):
+    """hexnut 10 — 육각 대변 거리로 대각 거리와 넓이(정육각형)."""
+    w = _num(대변)
+    if not w or w <= 0:
+        return print("쓰는 법: hexnut 대변mm   예: hexnut 10")
+    d = w / math.cos(math.radians(30))
+    A = math.sqrt(3) / 2 * w * w
+    print(f"대변 {w:g}: 대각(꼭짓점 사이) 약 {d:.3f}, 한 변 {d / 2:.3f}, 넓이 {A:.2f}")
+    print("실제 볼트·너트 머리는 모서리를 깎아 대각이 이보다 작습니다(spec 사전 확인). " + REF)
+
+
+def cmd_cylwall(바깥지름="", 안지름="", 높이="", *_):
+    """cylwall 50 40 30 — 속 빈 원통(파이프·링)의 부피·옆면 넓이."""
+    D, d, h = _num(바깥지름), _num(안지름), _num(높이)
+    if not D or d is None or not h or d < 0 or d >= D or h <= 0:
+        return print("쓰는 법: cylwall 바깥지름 안지름 높이   예: cylwall 50 40 30")
+    V = math.pi / 4 * (D * D - d * d) * h
+    print(f"부피 {V:.1f} (살 두께 {(D - d) / 2:g}), 바깥 옆면 {math.pi * D * h:.1f}, 안 옆면 {math.pi * d * h:.1f}, 윗면 고리 넓이 {math.pi / 4 * (D * D - d * d):.1f}")
+    print("무게는 부피에 재료 밀도를 곱합니다(props·stock 참고). " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1873,6 +1930,11 @@ def 자체시험():
         cmd_percent("80","100")
         cmd_avg("50.1","50.3","49.9","50.2")
         cmd_hours("1h30m","45m","2h")
+        cmd_polygon("6","20")
+        cmd_sector("50","90")
+        cmd_ellipse("100","60")
+        cmd_hexnut("10")
+        cmd_cylwall("50","40","30")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1975,4 +2037,9 @@ def 자체시험():
     assert '+25.00% (증가)' in text, 'percent이 다릅니다'
     assert '평균 50.1250' in text, 'avg이 다릅니다'
     assert '합계 4시간 15분' in text, 'hours이 다릅니다'
+    assert '외접원 지름 40.000' in text, 'polygon이 다릅니다'
+    assert '호 길이 78.540' in text, 'sector이 다릅니다'
+    assert '넓이 4712.39' in text, 'ellipse이 다릅니다'
+    assert '대각(꼭짓점 사이) 약 11.547' in text, 'hexnut이 다릅니다'
+    assert '부피 21205.8' in text, 'cylwall이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
