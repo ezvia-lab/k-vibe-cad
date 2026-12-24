@@ -1816,6 +1816,67 @@ def cmd_cylwall(바깥지름="", 안지름="", 높이="", *_):
     print("무게는 부피에 재료 밀도를 곱합니다(props·stock 참고). " + REF)
 
 
+# ------------------------------------------------------------------ 3D 프린트 실무 계산
+def cmd_fitcount(판가로="", 판세로="", 가로="", 세로="", 간격="5", *_):
+    """fitcount 220 220 50 40 5 — 출력판(또는 재료판)에 직사각형이 몇 개 들어가는지."""
+    W, H, w, h, g = _num(판가로), _num(판세로), _num(가로), _num(세로), _num(간격)
+    if not W or not H or not w or not h or g is None or min(W, H, w, h) <= 0 or g < 0:
+        return print("쓰는 법: fitcount 판가로 판세로 가로 세로 [간격]   예: fitcount 220 220 50 40 5")
+
+    def cnt(a, b):
+        return int((a + g) // (b + g)) if a >= b else 0
+    n1 = cnt(W, w) * cnt(H, h)
+    n2 = cnt(W, h) * cnt(H, w)
+    best = max(n1, n2)
+    print(f"{W:g}×{H:g}에 {w:g}×{h:g} (간격 {g:g}): 그대로 {n1}개, 90° 돌려서 {n2}개 → 최대 {best}개 (채움 {best * w * h / (W * H) * 100:.0f}%)")
+    print("단순 격자 배치 기준입니다. 한 판에 여러 개 뽑으면 한 개 실패가 전체에 영향 줄 수 있습니다. " + REF)
+
+
+def cmd_nozzle(노즐mm="", *_):
+    """nozzle 0.4 — 노즐 지름으로 흔한 선폭·층 높이 범위."""
+    d = _num(노즐mm)
+    if not d or d <= 0:
+        return print("쓰는 법: nozzle 노즐지름mm   예: nozzle 0.4")
+    print(f"노즐 {d:g}mm: 선폭 흔히 {d * 1.0:.2f}~{d * 1.2:.2f}mm, 층 높이 흔히 {d * 0.25:.2f}~{d * 0.75:.2f}mm, 표면 디테일 한계는 대략 노즐 지름 정도")
+    print("흔한 가이드일 뿐이니 슬라이서·프린터 사양에 맞추세요. 벽 두께는 선폭의 정수배로 잡으면 깔끔합니다. " + REF)
+
+
+def cmd_walls(선폭="", 벽수="", *_):
+    """walls 0.45 3 — 선폭과 벽(둘레) 수로 벽 두께, 또는 원하는 두께에 필요한 벽 수."""
+    w, n = _num(선폭), _num(벽수)
+    if not w or w <= 0 or not n or n <= 0:
+        return print("쓰는 법: walls 선폭 벽수   예: walls 0.45 3   (원하는 두께를 넣으면 벽 수가 나옵니다: walls 0.45 1.2mm)")
+    if "mm" in str(벽수):
+        print(f"두께 {n:g}mm에는 선폭 {w:g}로 벽 {math.ceil(n / w - 1e-9)}줄 필요 (정확히는 {n / w:.2f}줄)")
+    else:
+        print(f"벽 {int(n)}줄 × 선폭 {w:g} = 두께 약 {n * w:.2f}mm")
+    print("설계지침 최소 벽 두께는 1.2mm입니다. " + REF)
+
+
+def cmd_topbottom(층높이="", 층수="", *_):
+    """topbottom 0.2 5 — 윗면·바닥 층 수와 층 높이로 두께."""
+    h, n = _num(층높이), _num(층수)
+    if not h or h <= 0 or not n or n <= 0:
+        return print("쓰는 법: topbottom 층높이 층수   예: topbottom 0.2 5")
+    print(f"{n:g}층 × {h:g}mm = 윗면·바닥 두께 {n * h:.2f}mm")
+    print("윗면이 매끈하려면 보통 0.8mm 이상, 물이 닿는 용기는 더 두껍게 하세요. " + REF)
+
+
+def cmd_overhang(각도="", *_):
+    """overhang 45 — 오버행 각도로 서포트 필요 여부 판단 안내."""
+    a = _num(각도)
+    if a is None or not (0 <= a <= 90):
+        return print("쓰는 법: overhang 각도(수직에서 벌어진 도, 0~90)   예: overhang 45")
+    if a <= 45:
+        msg = "대부분 서포트 없이 출력됩니다."
+    elif a <= 60:
+        msg = "표면이 거칠어질 수 있고 프린터·냉각에 따라 서포트가 필요할 수 있습니다."
+    else:
+        msg = "서포트가 필요하거나 방향을 바꾸는 편이 좋습니다. 수평 평면은 브릿지 거리를 확인하세요."
+    print(f"수직에서 {a:g}° 벌어진 면: {msg}")
+    print("흔히 45° 안팎을 기준으로 삼습니다. 프린터·냉각·재료마다 달라 시험 출력으로 확인하세요(check 명령). " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1935,6 +1996,12 @@ def 자체시험():
         cmd_ellipse("100","60")
         cmd_hexnut("10")
         cmd_cylwall("50","40","30")
+        cmd_fitcount("220","220","50","40","5")
+        cmd_nozzle("0.4")
+        cmd_walls("0.45","3")
+        cmd_walls("0.45","1.2mm")
+        cmd_topbottom("0.2","5")
+        cmd_overhang("45")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -2042,4 +2109,10 @@ def 자체시험():
     assert '넓이 4712.39' in text, 'ellipse이 다릅니다'
     assert '대각(꼭짓점 사이) 약 11.547' in text, 'hexnut이 다릅니다'
     assert '부피 21205.8' in text, 'cylwall이 다릅니다'
+    assert '최대 20개' in text, 'fitcount이 다릅니다'
+    assert '선폭 흔히 0.40~0.48mm' in text, 'nozzle이 다릅니다'
+    assert '두께 약 1.35mm' in text, 'walls이 다릅니다'
+    assert '벽 3줄 필요' in text, 'walls2이 다릅니다'
+    assert '두께 1.00mm' in text, 'topbottom이 다릅니다'
+    assert '대부분 서포트 없이' in text, 'overhang이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
