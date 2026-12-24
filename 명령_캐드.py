@@ -1251,6 +1251,73 @@ def cmd_belt(큰지름="", 작은지름="", 중심거리="", *_):
     print("실제 벨트는 규격 길이(호칭)로 판매되니 가장 가까운 길이를 고르고 중심거리를 조절하세요. 지름은 피치 지름 기준. " + REF)
 
 
+# ------------------------------------------------------------------ 전원·출력 장비
+def cmd_strip(길이m="", 와트mm="", 전압V="12", *_):
+    """strip 5 14.4 12 — LED 스트립 길이(m)·W/m·전압으로 총 전력·전류·전원 용량."""
+    L, w, V = _num(길이m), _num(와트mm), _num(전압V)
+    if not L or not w or not V or min(L, w, V) <= 0:
+        return print("쓰는 법: strip 길이m W/m [전압V]   예: strip 5 14.4 12")
+    P = L * w
+    print(f"총 {P:g}W, {V:g}V면 {P / V:.1f}A. 전원은 20% 여유로 약 {P * 1.2:.0f}W({P * 1.2 / V:.1f}A) 이상을 고르는 방식이 흔합니다.")
+    print("긴 스트립은 끝이 어두워지니(전압강하) 양쪽 급전이나 굵은 전선을 쓰세요. 전원·전선 선정은 전기 기술자 확인. " + REF)
+
+
+def cmd_solar(패널W="", 일조시간="3.5", *_):
+    """solar 400 3.5 — 태양광 패널 용량(W)·일 일조시간으로 하루 발전량 어림."""
+    W, h = _num(패널W), _num(일조시간)
+    if not W or not h or W <= 0 or h <= 0:
+        return print("쓰는 법: solar 패널W [하루 일조 시간]   예: solar 400 3.5   (우리나라는 보통 3~4시간 안팎으로 보기도 함)")
+    e = W * h * 0.75
+    print(f"{W:g}W × {h:g}시간 × 종합효율 0.75 = 하루 약 {e:.0f}Wh ({e / 1000:.2f}kWh), 한 달 약 {e * 30 / 1000:.1f}kWh")
+    print("효율·각도·그늘·계절에 따라 크게 달라집니다. 지역별 일사량은 공공 자료를 확인하세요. " + REF)
+
+
+_FIL = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "나일론": 1.14}
+
+
+def cmd_filament(지름mm="", 양="", 재료="PLA", *_):
+    """filament 1.75 100m PLA — 필라멘트 길이↔무게 환산(`1000g`처럼 g를 붙이면 길이로)."""
+    d = _num(지름mm)
+    k = next((x for x in _FIL if x.upper() == 재료.upper()), None)
+    t = 양.strip().lower()
+    q = _num(t.rstrip("mg"))
+    if not d or not q or q <= 0 or d <= 0 or k is None or not t:
+        return print("쓰는 법: filament 지름mm 길이m|무게g [재료]   예: filament 1.75 100m PLA   /   filament 1.75 1000g PLA   (" + " ".join(_FIL) + ")")
+    area = math.pi / 4 * (d / 10) ** 2  # cm2
+    rho = _FIL[k]
+    if t.endswith("g"):
+        L = q / (area * rho) / 100
+        print(f"{k} {d:g}mm {q:g}g ≈ 길이 약 {L:.0f}m")
+    else:
+        g = area * q * 100 * rho
+        print(f"{k} {d:g}mm {q:g}m ≈ 무게 약 {g:.0f}g")
+    print(f"- 밀도 {rho} g/cm³ 기준 어림(제품마다 다름, 스풀 무게 제외). " + REF)
+
+
+def cmd_flowrate(선폭mm="0.4", 층mm="0.2", 속도="150", *_):
+    """flowrate 0.4 0.2 150 — 출력 속도가 요구하는 체적 유량(mm³/s)."""
+    w, h, v = _num(선폭mm), _num(층mm), _num(속도)
+    if not w or not h or not v or min(w, h, v) <= 0:
+        return print("쓰는 법: flowrate 선폭mm 층mm 속도mm/s   예: flowrate 0.4 0.2 150")
+    q = w * h * v
+    print(f"{w:g} × {h:g} × {v:g} = {q:.1f} mm³/s")
+    print("일반 0.4mm 노즐 핫엔드는 PLA에서 10~15 mm³/s 근처가 한계인 경우가 많고, 이를 넘으면 밀림·약한 층이 생길 수 있습니다(고유량 핫엔드는 더 높음). 프린터·필라멘트별 확인. " + REF)
+
+
+def cmd_stepsmm(스텝수="", 마이크로스텝="", 값1="", 값2="", *_):
+    """stepsmm 200 16 20 2 — 스텝모터 스텝/mm(벨트: 풀리 잇수 피치, 리드스크류: 리드)."""
+    s_, m, a, b = _num(스텝수), _num(마이크로스텝), _num(값1), _num(값2)
+    if not s_ or not m or not a or min(s_, m, a) <= 0:
+        return print("쓰는 법: stepsmm 모터스텝/회 마이크로스텝 [풀리잇수 벨트피치]  또는  [리드mm]\n  예: stepsmm 200 16 20 2 (GT2 20T)  /  stepsmm 200 16 8 (리드 8mm)")
+    if b:
+        r = s_ * m / (a * b)
+        print(f"벨트(풀리 {a:g}T, 피치 {b:g}mm): {r:.2f} 스텝/mm, 1스텝 {1 / r * 1000:.1f}µm")
+    else:
+        r = s_ * m / a
+        print(f"리드스크류(리드 {a:g}mm): {r:.2f} 스텝/mm, 1스텝 {1 / r * 1000:.1f}µm")
+    print("펌웨어에 넣는 값입니다. 기어 감속(익스트루더 등)이 있으면 기어비를 곱하세요. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1317,6 +1384,13 @@ def 자체시험():
         cmd_amps("2000", "220")
         cmd_roof("6", "4")
         cmd_belt("100", "50", "300")
+        cmd_strip("5", "14.4", "12")
+        cmd_solar("400", "3.5")
+        cmd_filament("1.75", "100m", "PLA")
+        cmd_filament("1.75", "1000g", "PLA")
+        cmd_flowrate("0.4", "0.2", "150")
+        cmd_stepsmm("200", "16", "20", "2")
+        cmd_stepsmm("200", "16", "8")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1370,6 +1444,11 @@ def 자체시험():
     assert "= 약 9.1A" in text, "amps가 다릅니다"
     assert "높이 1.20m" in text, "roof가 다릅니다"
     assert "약 837.7mm" in text, "belt가 다릅니다"
+    assert "총 72W, 12V면 6.0A" in text, "strip이 다릅니다"
+    assert "하루 약 1050Wh" in text, "solar가 다릅니다"
+    assert "100m ≈ 무게 약 298g" in text, "filament가 다릅니다"
+    assert "= 12.0 mm³/s" in text, "flowrate가 다릅니다"
+    assert "80.00 스텝/mm" in text and "400.00 스텝/mm" in text, "stepsmm이 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
