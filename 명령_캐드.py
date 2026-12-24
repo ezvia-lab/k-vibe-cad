@@ -751,6 +751,63 @@ def cmd_clearance(*_):
     print("프린터·재료·온도마다 다르니 `TEST`로 시험 조각을 먼저 뽑아 맞추세요. " + REF)
 
 
+# ------------------------------------------------------------------ beam
+_E = {"PLA": 3500, "PETG": 2100, "ABS": 2200, "나일론": 1700, "알루미늄": 69000, "강철": 200000, "스테인리스": 193000, "소나무": 9000, "합판": 7000, "아크릴": 3000}  # MPa 어림
+
+
+def cmd_beam(받침="", 길이="", 폭="", 높이="", 하중N="", 재료="PLA", *_):
+    """beam 한쪽|양쪽 길이 폭 높이 하중N [재료] — 직사각 단면 보에 끝(가운데) 점하중이 걸릴 때 처짐·응력."""
+    L, b, h, P = _num(길이), _num(폭), _num(높이), _num(하중N)
+    키 = next((k for k in _E if k.upper() == 재료.upper()), None)
+    if 받침 not in ("한쪽", "양쪽") or None in (L, b, h, P) or min(L, b, h) <= 0 or 키 is None:
+        return print("쓰는 법: beam 한쪽|양쪽 길이 폭 높이 하중N [재료]   예: beam 한쪽 100 20 3 5 PLA   (mm, 하중은 N: 1kg≈9.8N)\n  한쪽=한 끝만 고정, 끝에 하중 / 양쪽=양 끝을 받치고 가운데에 하중. 재료: " + " ".join(_E))
+    E = _E[키]
+    I = b * h ** 3 / 12
+    if 받침 == "한쪽":
+        d, M = P * L ** 3 / (3 * E * I), P * L
+    else:
+        d, M = P * L ** 3 / (48 * E * I), P * L / 4
+    sig = M * (h / 2) / I
+    print(f"{받침} 받침, {L:g}×{b:g}×{h:g}mm {키}(E={E} MPa 어림), 하중 {P:g}N ≈ {P / 9.81 * 1000:.0f}g")
+    print(f"- 처짐 약 {d:.2f}mm (길이의 1/{L / d:.0f})" if d > 0 else "- 처짐 거의 없음")
+    print(f"- 가장 큰 휨 응력 약 {sig:.1f} MPa")
+    print("3D 출력물은 층 방향·채움에 따라 강도가 절반 이하일 수 있고 오래 걸어 두면 늘어집니다. 안전 여유 계산은 ARM·calc 명령도 보세요. " + REF)
+
+
+# ------------------------------------------------------------------ thread
+_PITCH = {"M2": (0.4, None), "M2.5": (0.45, None), "M3": (0.5, 0.35), "M4": (0.7, 0.5), "M5": (0.8, 0.5), "M6": (1.0, 0.75),
+          "M8": (1.25, 1.0), "M10": (1.5, 1.25), "M12": (1.75, 1.5), "M16": (2.0, 1.5)}
+
+
+def cmd_thread(나사="", *_):
+    """thread M8 — 미터 나사의 피치(보통·가는), 작은지름 어림."""
+    k = 나사.upper()
+    if k not in _PITCH:
+        return print("쓰는 법: thread 나사   예: thread M8   (" + " ".join(_PITCH) + ")")
+    d = float(k[1:])
+    c, f = _PITCH[k]
+    print(f"{k}: 보통나사 피치 {c}mm" + (f", 가는나사 피치 {f}mm" if f else "") + f" (호칭 {k}x{c})")
+    print(f"- 암나사 밑구멍(탭 지름) 약 {d - c:.2f}mm, 나사산 높이 약 {0.6134 * c:.2f}mm")
+    print("3D 출력으로 직접 낸 나사는 피치 1.0 이상(M6↑)이 비교적 잘 됩니다. 작은 나사는 열삽입 너트를 권합니다(bolt 명령). 값은 ISO 261 계열의 흔한 표를 따른 것이며 KS B 0201 원문 확인 필요. " + REF)
+
+
+# ------------------------------------------------------------------ volume
+def cmd_volume(종류="", *값):
+    """volume 원통 지름 높이 | 상자 가로 세로 높이 | 구 지름 — 용량(리터)과 겉넓이."""
+    try:
+        v = [float(x) for x in 값]
+    except ValueError:
+        v = []
+    f = {"원통": (2, lambda d, h: (math.pi * d * d / 4 * h, math.pi * d * h + math.pi * d * d / 2)),
+         "상자": (3, lambda a, b, c: (a * b * c, 2 * (a * b + b * c + a * c))),
+         "구": (1, lambda d: (math.pi * d ** 3 / 6, math.pi * d * d))}
+    if 종류 not in f or len(v) != f[종류][0] or min(v, default=0) <= 0:
+        return print("쓰는 법: volume 원통 지름 높이 / volume 상자 가로 세로 높이 / volume 구 지름   (mm)\n  예: volume 원통 100 200")
+    vol, area = f[종류][1](*v)
+    print(f"{종류} {' × '.join(f'{x:g}' for x in v)}mm: 부피 {vol / 1000:.2f} cm³ = {vol / 1e6:.3f} L, 겉넓이 {area / 100:.1f} cm²")
+    print("속이 빈 통이면 안쪽 치수로 넣으세요(벽 두께만큼 줄어듭니다). " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -780,6 +837,9 @@ def 자체시험():
         cmd_circ3("0,0", "10,0", "0,10")
         cmd_snap("12", "1.6", "1.0", "PETG")
         cmd_clearance()
+        cmd_beam("한쪽", "100", "20", "3", "5", "PLA")
+        cmd_thread("M8")
+        cmd_volume("원통", "100", "200")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -796,6 +856,9 @@ def 자체시험():
     assert "넓이 50," in text, "polyarea가 다릅니다"
     assert "±0.3mm" in text, "gentol이 다릅니다"
     assert "각 36.87°" in text, "tri가 다릅니다"
+    assert "처짐 약 10.58mm" in text, "beam 처짐이 다릅니다: " + text
+    assert "보통나사 피치 1.25mm" in text, "thread가 다릅니다"
+    assert "= 1.571 L" in text, "volume이 다릅니다"
     assert "중심 (5.000, 5.000), 반지름 7.071" in text, "circ3가 다릅니다"
     assert "ε = 1.5·두께·변위/길이² = 1.67%" in text, "snap이 다릅니다"
     assert "k = 1.239" in text, "spring이 다릅니다: " + text
