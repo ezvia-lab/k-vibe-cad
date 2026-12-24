@@ -8,10 +8,11 @@ import json
 import math
 import shutil
 import tempfile
+import warnings
 from pathlib import Path
 
-from build123d import (Box, Cylinder, Location, Pos, Rot, Text, Compound, Face, Wire,
-                       Vector, Plane, export_stl, extrude, import_svg, RegularPolygon, fillet, chamfer)
+from build123d import (Align, Box, Cone, Cylinder, Edge, GeomType, Location, Polygon, Pos, Rot, Shell, Solid, Text,
+                       Compound, Face, Wire, Vector, Plane, export_stl, extrude, import_svg, RegularPolygon, fillet, chamfer)
 
 ROOT = Path(__file__).resolve().parent
 알림 = []  # build_hook이 화면과 info["알림"]에 옮기고 비운다
@@ -717,6 +718,140 @@ def 겹침확인(부품들, 틈=0.3):
             except Exception as 오류:
                 결과.append(f"'{a}'와 '{b}' 겹침을 확인하지 못했습니다({오류}).")
     return 결과
+
+
+# ---------------------------------------------------------------- 돌아가는 나사산
+나사간격 = {5: 0.8, 6: 1.0, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2.0, 16: 2.0, 20: 2.5, 24: 3.0, 30: 3.5}  # 보통 나사 지름 → 피치(mm)
+
+
+def _나사치수(규격, 피치):
+    """'M8'·'M10x1.25'·숫자(지름) → (지름, 피치)."""
+    글 = str(규격).strip().upper().replace("×", "X").lstrip("M")
+    지름, _, 뒤 = 글.partition("X")
+    지름 = float(지름)
+    피치 = float(피치 or 뒤 or 나사간격.get(지름) or 0)
+    if not 피치:  # 병뚜껑처럼 규격에 없는 굵기는 출력하기 좋은 굵은 산으로
+        피치 = min(4.0, max(1.5, round(지름 / 10) / 2 + 1))
+        _알려(f"지름 {지름:g}mm 나사산 간격을 {피치:g}mm로 정했습니다(보통 나사 표에 없는 굵기).")
+    return 지름, 피치
+
+
+def _비튼기둥(밖, 산높이, 피치, 길이):
+    """나사는 가로로 자른 모양이 돌면서 올라가는 기둥이다. 그 단면을 두 바퀴씩 비틀어 올린 도막을 꿰매 하나로 만든다
+    (골을 깎는 방식은 길이에 따라 자주 깨지고, 한 번에 길게 비틀면 느리다)."""
+    뿌리 = 밖 - 산높이
+
+    def 점(r, 바퀴):
+        return Vector(r * math.cos(2 * math.pi * 바퀴), r * math.sin(2 * math.pi * 바퀴))
+
+    def 비탈(u0, u1, r0, r1, n=12):
+        return Edge.make_spline([점(r0 + (r1 - r0) * i / n, u0 + (u1 - u0) * i / n) for i in range(n + 1)])
+
+    def 호(r, u0, u1):
+        return Edge.make_three_point_arc(점(r, u0), 점(r, (u0 + u1) / 2), 점(r, u1))
+
+    # 골 바닥과 산 꼭대기는 피치의 14%씩 납작하고, 그 사이는 약 30도 비탈
+    단면 = Face(Wire([호(뿌리, -0.07, 0.07), 비탈(0.07, 0.43, 뿌리, 밖), 호(밖, 0.43, 0.57), 비탈(0.57, 0.93, 밖, 뿌리)]))
+
+    def 도막(높이):
+        면들 = Solid.extrude_linear_with_rotation(단면, (0, 0, 0), (0, 0, 높이), 360 * 높이 / 피치).faces()
+        평면 = sorted((f for f in 면들 if f.geom_type == GeomType.PLANE), key=lambda f: f.center().Z)
+        return [f for f in 면들 if f.geom_type != GeomType.PLANE], 평면[0], 평면[-1]
+
+    한칸 = 2 * 피치
+    수 = max(0, math.ceil(길이 / 한칸 - 1e-9) - 1)
+    옆, 밑, 위 = 도막(길이 - 수 * 한칸)
+    올림 = Pos(0, 0, 수 * 한칸)
+    면들 = [올림 * f for f in 옆] + [올림 * 위]
+    if 수:
+        옆, 밑, _ = 도막(한칸)
+        면들 += [Pos(0, 0, i * 한칸) * f for i in range(수) for f in 옆]
+    return Solid(Shell(면들 + [밑]))
+
+
+def 나사산(규격, 길이, 피치=None, 안쪽=False, 틈=0.2):
+    """진짜로 돌아가는 오른나사 기둥(바닥이 z=0, 위로 길이만큼). 안쪽=True면 물건에서 뺄 '암나사 자리'로 틈만큼 크게 만든다.
+
+    규격: "M8", "M10x1.25", 또는 지름 숫자(병뚜껑용 40 같은 값, 이때 피치를 같이 준다). 틈은 한쪽 면 기준.
+    세워서(축이 위로) 뽑아야 산이 깨끗하다. M6보다 가늘면 산이 뭉개지니 인서트 너트를 권한다."""
+    지름, 피치 = _나사치수(규격, 피치)
+    if 지름 < 6:
+        _알려(f"지름 {지름:g}mm 나사산: 6mm보다 가늘면 출력에서 산이 뭉개질 수 있습니다. 인서트 너트를 권합니다.")
+    밖 = 지름 / 2 + (틈 if 안쪽 else 0.0)
+    산높이 = 0.6134 * 피치
+    몸 = _비튼기둥(밖, 산높이, 피치, 길이)
+    if not 안쪽 and 길이 > 3 * 피치:  # 처음 물리기 쉽게 끝을 비스듬히
+        둥근자리 = (Align.CENTER, Align.CENTER, Align.MIN)
+        몸 = 몸 & (Cylinder(밖 + 0.01, 길이 - 산높이, align=둥근자리)
+                 + Pos(0, 0, 길이 - 산높이) * Cone(밖 + 0.01, 밖 - 산높이, 산높이, align=둥근자리))
+    if _잘못됨(몸) or len(몸.solids()) != 1 or not 0.9 < 몸.volume / (math.pi * (밖 - 산높이 / 2) ** 2 * 길이) < 1.1:
+        raise ValueError(f"지름 {지름:g}mm, 간격 {피치:g}mm 나사산을 만들지 못했습니다. 길이나 간격을 조금 바꿔 보세요.")
+    return 몸
+
+
+def 나사구멍(모양, 규격, 위치=(0, 0), 깊이=None, 면="위", 피치=None, 틈=0.2):
+    """면에 진짜 나사산이 있는 구멍을 판다(깊이를 안 주면 관통). 실패하면 원래 모양."""
+    try:
+        관통 = 깊이 is None
+        깊 = _축길이(모양, 면) if 관통 else 깊이
+        지름, 간격 = _나사치수(규격, 피치)
+        둥근자리 = (Align.CENTER, Align.CENTER, Align.MIN)
+        공구 = Pos(0, 0, -깊) * 나사산(지름, 깊, 간격, 안쪽=True, 틈=틈)
+        넓힘 = 0.6 * 간격  # 입구를 비스듬히 넓혀 볼트가 쉽게 들어가게
+        밖 = 지름 / 2 + 틈
+        공구 = 공구 + Pos(0, 0, -넓힘) * Cone(밖 - 넓힘, 밖, 넓힘, align=둥근자리)
+        결과 = 모양 - _놓기(공구, 모양, 면, *위치)
+        if _잘못됨(결과):
+            raise ValueError("구멍을 판 모양이 깨졌습니다")
+        return 결과
+    except Exception as 오류:
+        _알려(f"나사산 구멍 {규격} 실패({오류}). 원래 모양을 그대로 씁니다.")
+        return 모양
+
+
+# ---------------------------------------------------------------- 구멍 고치기
+def 구멍고치기(모양, 고칠것):
+    """받은 파일의 구멍을 막거나 지름·자리를 바꾼다. holes 명령이 model.py에 적어 주는 목록을 그대로 쓴다.
+
+    고칠것: [{"면": "윗면", "자리": (u, v), "지름": 5.0, "새지름": 6.0 | 0(막기), "새자리": (u, v)}]"""
+    from 명령_건축 import HOLE_ENDS, HOLE_FACES, holes_of
+    축 = {}
+    for 이름, 두축, 긴축 in HOLE_FACES:
+        for 면 in (이름, *HOLE_ENDS[긴축]):
+            축[면] = 긴축
+    자세 = {"z": lambda u, v, t: Pos(u, v, t), "y": lambda u, v, t: Pos(u, t, v) * Rot(90, 0, 0),
+          "x": lambda u, v, t: Pos(t, u, v) * Rot(0, 90, 0)}
+
+    def 기둥(긴축, u, v, 반지름, 아래, 위):
+        return 자세[긴축](u, v, (아래 + 위) / 2) * Cylinder(반지름, 위 - 아래)
+
+    for 일 in 고칠것:
+        말 = f"{일['면']} ({일['자리'][0]:g}, {일['자리'][1]:g}) 지름 {일['지름']:g}mm 구멍"
+        try:
+            맞음 = [h for h in holes_of(모양) if h[0] == 일["면"] and abs(h[1] - 일["지름"]) < 0.06
+                  and abs(h[2] - 일["자리"][0]) < 0.06 and abs(h[3] - 일["자리"][1]) < 0.06]
+            if not 맞음:
+                _알려(f"{말}을 찾지 못해 고치지 못했습니다(다른 치수가 바뀌어 자리가 옮겨졌을 수 있습니다).")
+                continue
+            긴축, 새지름 = 축[일["면"]], 일.get("새지름", 일["지름"])
+            u, v = 일.get("새자리", 일["자리"])
+            옮김 = (u, v) != tuple(일["자리"])
+            새것 = 모양
+            for h in 맞음:
+                아래, 위 = h.구간
+                if not h.온전:
+                    _알려(f"{말}: 굽은 면에 뚫린 구멍이라 메운 끝이 매끈하지 않을 수 있습니다. 그림으로 확인하세요.")
+                if 새지름 == 0 or 옮김 or 새지름 < h[1]:
+                    새것 = 새것 + 기둥(긴축, h[2], h[3], h[1] / 2 + 0.01, 아래, 위)
+                if 새지름:
+                    끝 = (0.01 if h.관통 or h[0] in (HOLE_ENDS[긴축][0],) else 0, 0.01 if h.관통 or h[0] == HOLE_ENDS[긴축][1] else 0)
+                    새것 = 새것 - 기둥(긴축, u, v, 새지름 / 2, 아래 - 끝[0], 위 + 끝[1])
+            if _잘못됨(새것):
+                raise ValueError("모양이 깨집니다")
+            모양 = 새것
+        except Exception as 오류:
+            _알려(f"{말} 고치기 실패({오류}). 그 구멍은 그대로 둡니다.")
+    return 모양
 
 
 # ---------------------------------------------------------------- build 연결

@@ -31,6 +31,16 @@
   python kcad.py bom 이름 [수량] [재료]    # 물량표(구멍·무게·재료비 어림)를 화면과 엑셀 파일(csv)로
   python kcad.py bench 목록|번호 이름       # 한국어 주문 기준 시험 세트로 만든 물건이 맞는지 확인
   python kcad.py relief 이름 그림.png [가로 40] [높이 1.2] [자리 x,y] [밑면] [메달]   # 로고·글자 그림을 볼록하게 새기기
+  python kcad.py set 이름 두께=5 가로=3인치 높이=+10 폭=80%   # 숫자만 바꿔 다시 만들고 바뀐 곳을 그림으로(틈=빡빡하게도 됨)
+  python kcad.py variants 이름 가로=40,50,60 | 치수표.csv   # 크기별로 한꺼번에 만들기(STL·STEP·표)
+  python kcad.py goal 이름 두께 여유=2|무게=50|높이=100 [적용]   # 목표에 맞는 치수를 거꾸로 찾기
+  python kcad.py compare 이름 [v1 v2]       # 두 버전을 겹쳐 그려 바뀐 곳을 색으로 보여주기
+  python kcad.py holes 이름 [번호|모두] [지름=5 | 막기 | 자리=10,20]   # 받은 STEP의 구멍 지름·자리 고치기
+  python kcad.py laser 도면.dxf [고치기]    # 레이저·CNC 맡기기 전 열린 선·겹친 선·자를 길이 점검
+  python kcad.py lasercut 이름 [높이 Z] [커프 0.1]   # 3D를 잘라 낸 단면을 레이저용 DXF로
+  python kcad.py screw M10 30 [너트|볼트]    # 실제로 돌아가는 볼트·너트 만들기
+  python kcad.py fittest 8                  # 내 프린터에 맞는 틈을 찾는 시험판(구멍 6개와 핀)
+  python kcad.py explode 이름 [색]          # 부품이 여럿인 물건의 분해도(번호·부품 이름)
   python kcad.py idea ["의견" | 내보내기]   # 도구에 바라는 점 적기 / 보낼 글 묶기
   python kcad.py review [일수]              # 사용 기록·의견을 모아 개선 후보 정리(주 1회)
   python kcad.py selftest                   # 고친 뒤 예제가 그대로 되는지 확인
@@ -65,7 +75,7 @@ if str(ROOT) not in sys.path:  # model.py에서 "from 도우미 import *"가 되
     sys.path.insert(0, str(ROOT))
 PROJECTS = ROOT / "projects"
 HOOKS = ("도우미", "명령_출력", "명령_건축", "명령_양식")  # build 끝에 덧붙는 일(부품·어림·치수 도면)
-EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음", "명령_캐드")  # 명령을 더 가진 파일
+EXTRA_COMMANDS = ("명령_출력", "명령_건축", "명령_발전", "명령_주차", "명령_도면", "명령_그림", "명령_받기", "명령_내보내기", "명령_물량", "명령_기준", "명령_사진묶음", "명령_캐드", "명령_수정")  # 명령을 더 가진 파일
 PLA_DENSITY = 1.24  # g/cm3
 WORKER = ROOT / ".worker.json"  # 켜 둔 3D 엔진의 주소(포트·암호)
 IDLE = 600  # 초. 이만큼 일이 없으면 켜 둔 엔진이 스스로 꺼진다
@@ -297,16 +307,90 @@ def _치수글(value):
     return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
+def _잇기(토막들):
+    """짧은 토막 선(두 점)을 끝이 맞는 것끼리 이어 긴 선으로 만들고, 곧은 가운데 점은 뺀다. 도면 파일이 커지지 않게 한다."""
+    key = lambda p: (round(p[0], 3), round(p[1], 3))
+    토막들 = [t for t in {tuple(sorted((key(a), key(b)))) for a, b in 토막들} if t[0] != t[1]]
+    이웃 = {}
+    for i, (a, b) in enumerate(토막들):
+        이웃.setdefault(a, []).append(i)
+        이웃.setdefault(b, []).append(i)
+    쓴, 줄들 = set(), []
+
+    def 따라가기(점, i):
+        줄 = [점]
+        while True:
+            쓴.add(i)
+            점 = 토막들[i][1] if 토막들[i][0] == 점 else 토막들[i][0]
+            줄.append(점)
+            남은 = [j for j in 이웃[점] if j not in 쓴]
+            if len(이웃[점]) != 2 or not 남은:
+                return 줄
+            i = 남은[0]
+
+    갈래 = [p for p, v in 이웃.items() if len(v) != 2]  # 끝점·갈림점에서 먼저 시작하고, 남는 것은 닫힌 고리
+    for 점 in 갈래 + list(이웃):
+        for i in 이웃[점]:
+            if i not in 쓴:
+                줄들.append(따라가기(점, i))
+    결과 = []
+    for 줄 in 줄들:
+        새 = [줄[0]]
+        for j in range(1, len(줄) - 1):
+            (x0, y0), (x1, y1), (x2, y2) = 새[-1], 줄[j], 줄[j + 1]
+            길이 = ((x2 - x0) ** 2 + (y2 - y0) ** 2) ** 0.5
+            if 길이 < 1e-9 or abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) / 길이 > 0.004:
+                새.append(줄[j])
+        결과.append(새 + [줄[-1]])
+    return 결과
+
+
+def _빠른투영(shape, eye, up, c):
+    """삼각형으로 바꿔 투영한다(오차 0.05mm 안). 나사산처럼 비틀린 면은 정확한 투영이 한 방향에 20초 넘게 걸린다."""
+    from build123d import Compound, Vector
+    from nanocct.BRepMesh import BRepMesh_IncrementalMesh
+    from nanocct.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from nanocct.HLRAlgo import HLRAlgo_Projector
+    from nanocct.HLRBRep import HLRBRep_PolyAlgo, HLRBRep_PolyHLRToShape
+    BRepMesh_IncrementalMesh(shape.wrapped, 0.05, False, 0.3, True)
+    x = Vector(*up).cross(Vector(*eye))
+    algo = HLRBRep_PolyAlgo()
+    algo.Load(shape.wrapped)
+    algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(c.X, c.Y, c.Z), gp_Dir(*eye), gp_Dir(x.X, x.Y, x.Z))))
+    algo.Update()
+    out = HLRBRep_PolyHLRToShape()
+    out.Update(algo)
+    result = []
+    for names in (("VCompound", "Rg1LineVCompound", "OutLineVCompound"), ("HCompound", "OutLineHCompound")):
+        토막 = []
+        for n in names:
+            part = getattr(out, n)()
+            if part is not None and not part.IsNull():
+                토막 += [tuple((p.X, p.Y) for p in (e.position_at(0), e.position_at(1))) for e in Compound(part).edges()]
+        result.append(_잇기(토막))
+    return result
+
+
 def views_of(shape):
     """정면·우측면·윗면 투영선. {이름: ([(보임|숨은, [(x, y)…])…], 가로, 세로)}. 좌표는 그 그림의 가운데가 (0, 0).
-    도면.svg와 도면_실제크기.svg가 같이 쓴다(투영은 오래 걸려 한 번만 한다)."""
+    도면 파일들이 같이 쓴다(투영은 오래 걸려 한 모양에 한 번만 하고 모양에 적어 둔다)."""
     box = shape.bounding_box()
     c, size = box.center(), box.size
+    표 = tuple(round(v, 4) for v in (*box.min, *box.max))
+    전 = getattr(shape, "_투영", None)
+    if 전 and 전[0] is shape.wrapped and 전[1] == 표:
+        return 전[2]
     far = max(size.X, size.Y, size.Z) * 10
+    면종류 = [f.geom_type.name for f in shape.faces()]
+    빠르게 = 면종류.count("BSPLINE") >= 4 or len(면종류) - 면종류.count("PLANE") > 120  # 비틀린 면이나 굽은 면(글자)이 많으면
     specs = [("정면", (0, -far, 0), (0, 0, 1), size.X, size.Z), ("우측면", (far, 0, 0), (0, 0, 1), size.Y, size.Z),
              ("윗면", (0, 0, far), (0, 1, 0), size.X, size.Y)]
     result = {}
     for label, eye, up, w, h in specs:
+        if 빠르게:
+            seen, hidden = _빠른투영(shape, eye, up, c)
+            result[label] = ([("숨은", p) for p in hidden] + [("보임", p) for p in seen], w, h)
+            continue
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             seen, hidden = shape.project_to_viewport((c.X + eye[0], c.Y + eye[1], c.Z + eye[2]), up, (c.X, c.Y, c.Z))
@@ -317,6 +401,10 @@ def views_of(shape):
                 n = 1 if straight else 40
                 lines.append((kind, [(q.X, q.Y) for q in (edge.position_at(i / n) for i in range(n + 1))]))
         result[label] = (lines, w, h)
+    try:
+        shape._투영 = (shape.wrapped, 표, result)
+    except AttributeError:
+        pass
     return result
 
 
@@ -961,6 +1049,12 @@ def tipping(stl, load=None):
             f"맨 위를 옆으로 약 {push:.0f}g의 힘으로 밀면 넘어가기 시작합니다(속을 꽉 채운 PLA 기준 어림).")
 
 
+def holding_limit(arm):
+    """막대가 견딜 무게 어림 {재료: kg}. holding()과 goal 명령이 같은 식을 쓴다."""
+    z = math.pi * arm["지름"] ** 3 / 32 if "지름" in arm else arm["폭"] * arm["두께"] ** 2 / 6
+    return {m: s * z * (4 if arm.get("받침") == "양쪽" else 1) / arm["길이"] / 9.8 for m, s in ALLOWED.items()}
+
+
 def holding(arm):
     """막대(판 또는 둥근 봉)에 무게가 걸린다고 보고 견딜 무게·처짐·여유를 어림한다(보 공식).
 
@@ -970,14 +1064,14 @@ def holding(arm):
     name, length = arm.get("이름", "팔"), arm["길이"]
     if "지름" in arm:
         size, word, power = arm["지름"], "지름을", 3
-        z, inertia = math.pi * size ** 3 / 32, math.pi * size ** 4 / 64
+        inertia = math.pi * size ** 4 / 64
     else:
         size, word, power = arm["두께"], "두께를", 2
-        z, inertia = arm["폭"] * size ** 2 / 6, arm["폭"] * size ** 3 / 12
+        inertia = arm["폭"] * size ** 3 / 12
     both = arm.get("받침") == "양쪽"
-    k, bend = (4, 48) if both else (1, 3)
+    bend = 48 if both else 3
     where = "가운데(양쪽 받침)" if both else "끝"
-    limit = {m: s * z * k / length / 9.8 for m, s in ALLOWED.items()}  # kg
+    limit = holding_limit(arm)  # kg
 
     def sag(m, kg):  # mm
         return kg * 9.8 * length ** 3 / (bend * STIFF[m] * inertia)

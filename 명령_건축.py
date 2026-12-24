@@ -119,8 +119,11 @@ HOLE_ORDER = {name: i for i, name in enumerate(("윗면", "밑면", "앞면", "�
 
 
 class Hole(tuple):
-    """(면, 지름, 가로, 세로, 깊이) 그대로 풀어 쓸 수 있는 구멍. .관통 = 양쪽이 다 뚫렸으면 True."""
+    """(면, 지름, 가로, 세로, 깊이) 그대로 풀어 쓸 수 있는 구멍. .관통 = 양쪽이 다 뚫렸으면 True.
+    .구간 = 축 방향 (시작, 끝) 모형 좌표. .온전 = 끝이 평평한 면이면 True(굽은 면에 뚫렸으면 False)."""
     관통 = True
+    구간 = (0.0, 0.0)
+    온전 = True
 
 
 def _open_end(shape, along, a, b, u, v, t):
@@ -178,33 +181,20 @@ def holes_of(shape):
                 name = HOLE_ENDS[along][1] if up and down is False else HOLE_ENDS[along][0] if down and up is False else label
                 hole = Hole((name, 2 * r, u, v, hi - lo))
                 hole.관통 = not (up is False or down is False)
+                hole.구간, hole.온전 = (lo, hi), area / (2 * math.pi * r * (hi - lo)) > 0.999
                 found.append(hole)
     return sorted(found, key=lambda t: (HOLE_ORDER[t[0]], -t[3], t[2]))
 
 
-def polylines(edges, ox, oy):
-    """edge 목록 -> 점 목록들. 직선은 두 점, 곡선은 40칸으로 쪼갠다."""
-    out = []
-    for edge in edges:
-        n = 1 if "LINE" in str(edge.geom_type).upper() else 40
-        out.append([(edge.position_at(i / n).X + ox, edge.position_at(i / n).Y + oy) for i in range(n + 1)])
-    return out
+def polylines(lines, ox, oy):
+    """투영선(점 목록들)을 (ox, oy)만큼 옮긴 점 목록들. 직선은 두 점이다."""
+    return [[(x + ox, y + oy) for x, y in pts] for pts in lines]
 
 
 def view_edges(shape):
-    """정면·우측면·윗면의 보이는 선. kcad.drawing()과 같은 방법(project_to_viewport)."""
-    box = shape.bounding_box()
-    c, size = box.center(), box.size
-    far = max(size.X, size.Y, size.Z) * 10
-    specs = [("정면", (0, -far, 0), (0, 0, 1), size.X, size.Z), ("우측면", (far, 0, 0), (0, 0, 1), size.Y, size.Z),
-             ("윗면", (0, 0, far), (0, 1, 0), size.X, size.Y)]
-    result = {}
-    for label, eye, up, w, h in specs:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            seen, _ = shape.project_to_viewport((c.X + eye[0], c.Y + eye[1], c.Z + eye[2]), up, (c.X, c.Y, c.Z))
-        result[label] = (list(seen), w, h)
-    return result
+    """정면·우측면·윗면의 보이는 선. kcad.views_of()가 이미 투영한 것을 같이 쓴다."""
+    import kcad
+    return {k: ([p for kind, p in lines if kind == "보임"], w, h) for k, (lines, w, h) in kcad.views_of(shape).items()}
 
 
 def write_dxf(shape, target):
