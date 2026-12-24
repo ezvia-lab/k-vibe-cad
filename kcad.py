@@ -41,6 +41,20 @@
   python kcad.py screw M10 30 [너트|볼트]    # 실제로 돌아가는 볼트·너트 만들기
   python kcad.py fittest 8                  # 내 프린터에 맞는 틈을 찾는 시험판(구멍 6개와 핀)
   python kcad.py explode 이름 [색]          # 부품이 여럿인 물건의 분해도(번호·부품 이름)
+  python kcad.py text 이름 앞 "글자"          # 글자 새기기(돋움·크기·자리, 빼기)
+  python kcad.py round 이름 위 2             # 모서리 둥글게
+  python kcad.py hollow 이름 두께=2          # 속 비워 재료 아끼기(빼기)
+  python kcad.py drill 이름 위 5 깊이=10     # 새 구멍 뚫기
+  python kcad.py trim 이름 아래 2            # 한쪽 면을 평평하게 잘라 내기
+  python kcad.py split 이름 220 220 250      # 출력판보다 큰 물건 나누기(핀 포함)
+  python kcad.py copy 이름 새이름 좌우       # 거울 짝 만들기
+  python kcad.py whatfits 이름               # 구멍에 맞는 나사 찾기
+  python kcad.py tocode 파일.step 새이름     # 남이 만든 STEP을 치수로 고칠 수 있게 되살리기
+  python kcad.py tune 100=99.6 구멍5=4.7     # 내 프린터 오차 적어 두기 → tune 이름
+  python kcad.py plate 이름1 이름2:3         # 여러 물건을 출력판에 모아 놓기
+  python kcad.py stalls 도면.dxf             # 받은 주차장 도면의 면수 세기
+  python kcad.py planting 20 10 느티나무:6:둘레  # 식재 배치도
+  python kcad.py machine 목록                # 펌프·임펠러·풀리·베어링집 등 기계 부품
   python kcad.py idea ["의견" | 내보내기]   # 도구에 바라는 점 적기 / 보낼 글 묶기
   python kcad.py review [일수]              # 사용 기록·의견을 모아 개선 후보 정리(주 1회)
   python kcad.py selftest                   # 고친 뒤 예제가 그대로 되는지 확인
