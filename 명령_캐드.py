@@ -1576,6 +1576,65 @@ def cmd_awg(번호="", *_):
     print("허용 전류는 피복·묶음·온도에 따라 달라 이 값으로 정하지 마세요. 국내 전선은 mm² 규격을 씁니다. " + REF)
 
 
+# ------------------------------------------------------------------ 데크·마감·우수
+def cmd_deck(면적="", 판폭mm="140", 틈mm="5", 길이mm="3600", *_):
+    """deck 10 140 5 3600 — 데크 면적으로 데크판 수량(로스 5%)."""
+    A, w, g, L = _num(면적), _num(판폭mm), _num(틈mm), _num(길이mm)
+    if not A or not w or g is None or not L or min(A, w, L) <= 0:
+        return print("쓰는 법: deck 면적㎡ [판폭mm] [틈mm] [판길이mm]   예: deck 10 140 5 3600")
+    total = A / ((w + g) / 1000)
+    n = total / (L / 1000)
+    print(f"{A:g}㎡: 판 {w:g}mm + 틈 {g:g}mm, 총 길이 {total:.1f}m → 길이 {L:g}mm 판 약 {math.ceil(n)}장, 로스 5% 더하면 {math.ceil(n * 1.05)}장")
+    print("판 길이로 딱 떨어지지 않으면 이음이 생깁니다. 장선(joist) 간격·방부 처리 등급은 제품 설명서 확인. " + REF)
+
+
+def cmd_joist(폭m="", 간격mm="400", *_):
+    """joist 4 400 — 장선(바닥 보강재) 개수."""
+    W, s = _num(폭m), _num(간격mm)
+    if not W or not s or W <= 0 or s <= 0:
+        return print("쓰는 법: joist 폭m [간격mm]   예: joist 4 400   (장선이 놓이는 방향의 직각 폭)")
+    print(f"폭 {W:g}m, 간격 {s:g}mm: 장선 약 {math.ceil(W * 1000 / s) + 1}개 (양 끝 포함)")
+    print("스팬·단면은 하중에 따라 정해집니다. 구조 검토는 전문가 확인. " + REF)
+
+
+def cmd_rain(지붕면적="", 강우mm시="", *_):
+    """rain 100 100 — 지붕 면적(㎡)·시간당 강우량(mm)으로 빗물 유량."""
+    A, r = _num(지붕면적), _num(강우mm시)
+    if not A or not r or A <= 0 or r <= 0:
+        return print("쓰는 법: rain 지붕면적㎡ 강우mm/시   예: rain 100 100")
+    q = A * r
+    print(f"{A:g}㎡ × {r:g}mm/h = 시간당 {q:.0f}L, 분당 약 {q / 60:.1f}L")
+    print("경사 지붕은 수평 투영 면적을 쓰세요. 홈통·배수관 용량은 지역 설계 강우 기준 확인. " + REF)
+
+
+def cmd_shadow(높이m="", 태양고도="", *_):
+    """shadow 2 30 — 물체 높이와 태양 고도(도)로 그림자 길이."""
+    h, a = _num(높이m), _num(태양고도)
+    if not h or not a or h <= 0 or not (0 < a < 90):
+        return print("쓰는 법: shadow 높이m 태양고도(도, 0~90)   예: shadow 2 30")
+    print(f"높이 {h:g}m, 고도 {a:g}°: 그림자 길이 약 {h / math.tan(math.radians(a)):.2f}m")
+    print("겨울 정오 고도는 낮아 그림자가 훨씬 깁니다. 지역·날짜별 고도는 천문 자료 확인. " + REF)
+
+
+def cmd_wallpaper(둘레m="", 높이m="", 롤폭m="0.53", 롤길이m="12.5", *_):
+    """wallpaper 20 2.4 — 벽 둘레·높이로 도배 롤 수(로스 10%)."""
+    P, H, w, L = _num(둘레m), _num(높이m), _num(롤폭m), _num(롤길이m)
+    if not P or not H or not w or not L or min(P, H, w, L) <= 0:
+        return print("쓰는 법: wallpaper 방둘레m 벽높이m [롤폭m] [롤길이m]   예: wallpaper 20 2.4")
+    A = P * H
+    print(f"벽 면적 {A:.1f}㎡, 롤 1개 {w * L:.2f}㎡: 약 {math.ceil(A / (w * L))}롤, 로스 10% 더하면 {math.ceil(A * 1.1 / (w * L))}롤")
+    print("문·창 면적은 빼고, 무늬 맞춤이 있으면 로스를 더 잡으세요. " + REF)
+
+
+def cmd_flooring(면적="", 박스면적="2.4", *_):
+    """flooring 20 2.4 — 마루·장판 박스 수(로스 5%)."""
+    A, b = _num(면적), _num(박스면적)
+    if not A or not b or A <= 0 or b <= 0:
+        return print("쓰는 법: flooring 면적㎡ [박스당 ㎡]   예: flooring 20 2.4")
+    print(f"{A:g}㎡: 로스 5% 포함 {A * 1.05:.1f}㎡ → {math.ceil(A * 1.05 / b)}박스 (박스당 {b:g}㎡)")
+    print("대각선·복잡한 방은 로스를 10% 안팎으로 늘리세요. " + REF)
+
+
 # ------------------------------------------------------------------ 자체시험
 def 자체시험():
     import contextlib
@@ -1674,6 +1733,12 @@ def 자체시험():
         cmd_trace("1","1","10")
         cmd_charge("2000","500")
         cmd_awg("18")
+        cmd_deck("10","140","5","3600")
+        cmd_joist("4","400")
+        cmd_rain("100","100")
+        cmd_shadow("2","30")
+        cmd_wallpaper("20","2.4")
+        cmd_flooring("20","2.4")
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
@@ -1760,4 +1825,10 @@ def 자체시험():
     assert '배선 폭 약 0.30mm' in text, 'trace이 다릅니다'
     assert '약 4.8시간' in text, 'charge이 다릅니다'
     assert '지름 약 1.024mm, 단면적 약 0.823mm²' in text, 'awg이 다릅니다'
+    assert '약 20장, 로스 5% 더하면 21장' in text, 'deck이 다릅니다'
+    assert '장선 약 11개' in text, 'joist이 다릅니다'
+    assert '분당 약 166.7L' in text, 'rain이 다릅니다'
+    assert '그림자 길이 약 3.46m' in text, 'shadow이 다릅니다'
+    assert '약 8롤, 로스 10% 더하면 8롤' in text, 'wallpaper이 다릅니다'
+    assert '→ 9박스' in text, 'flooring이 다릅니다'
     print("캐드 계산 명령 시험: 통과")
