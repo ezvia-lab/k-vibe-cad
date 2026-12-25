@@ -1376,6 +1376,11 @@ if __name__ == "__main__":
     def run():
         if command == "build" and args and not os.environ.get("KCAD_SLOW"):
             fast_build(args[0])
+        if any(str(a).strip().strip('"').lower().endswith(".dwg") for a in args):  # DWG는 여기서 한 번만 DXF로 바꿔 넘긴다
+            바꾼값 = __import__("명령_대조").dwg바꾸기(command, args)
+            if 바꾼값 is None:
+                return
+            args[:] = 바꾼값
         try:
             commands[command](*args)
         except TypeError as e:  # 이름 같은 필수 값을 빼먹음

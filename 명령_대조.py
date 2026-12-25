@@ -628,6 +628,63 @@ def _가짜도면(path, 판=1, 단위=4, 옮김=(0, 0), 문앞=False):
     doc.saveas(str(path))
 
 
+# ---------------------------------------------------------------- DWG를 DXF로 바꿔 다른 명령에 넘기기
+DWG받는명령 = ("dxf", "read", "to3d", "stalls", "laser", "parking")  # DXF만 읽던 명령(takeoff·estimate·drawdiff는 스스로 읽는다)
+
+
+def dwg바꾸기(명령, 값들, 변환=None):
+    """값 가운데 DWG 파일을 `projects/_변환/`의 DXF 사본으로 바꾼 새 값들을 준다. 못 바꾸면 까닭을 알리고 None."""
+    if 명령 not in DWG받는명령:
+        return list(값들)
+    import hashlib
+    import kcad
+    새값 = []
+    for 값 in 값들:
+        글 = str(값).strip().strip('"')
+        if not 글.lower().endswith(".dwg"):
+            새값.append(값)
+            continue
+        원본 = Path(글)
+        if not 원본.is_file() and (kcad.ROOT / 원본).is_file():
+            원본 = kcad.ROOT / 원본
+        if not 원본.is_file():
+            print(f"파일이 없습니다: {글}")
+            return None
+        원본 = 원본.resolve()
+        상태 = 원본.stat()  # 폴더가 다르거나 고친 도면이면 사본 이름도 달라져 섞이지 않는다
+        꼬리 = hashlib.md5(f"{원본}|{상태.st_mtime_ns}|{상태.st_size}".encode("utf-8")).hexdigest()[:6]
+        사본 = kcad.PROJECTS / "_변환" / f"{원본.stem}_{꼬리}.dxf"
+        까닭 = (변환 or _dwg변환)(원본, 사본)
+        if 까닭:
+            print(까닭)
+            return None
+        print(f"DWG를 DXF 사본으로 바꿔 읽습니다(원본은 그대로): {사본}")
+        새값.append(str(사본))
+    return 새값
+
+
+def _dwg변환(원본, 사본):
+    """ODA File Converter로 바꾼다. 잘 되면 빈 글, 아니면 사용자에게 보일 까닭."""
+    if 사본.is_file() and 사본.stat().st_size:
+        return ""  # 같은 도면을 이미 바꿔 두었음
+    import os
+    import 명령_캐드 as 캐드
+    if not 캐드._oda경로찾기():
+        return ("이 PC에는 DWG를 읽는 변환기가 없습니다. 캐드에서 '다른 이름으로 저장 → DXF'로 저장해 주세요.\n"
+                "(무료 ODA File Converter를 설치하면 DWG를 바로 읽습니다. 선택 설치)")
+    from ezdxf.addons import odafc
+    사본.parent.mkdir(parents=True, exist_ok=True)
+    임시 = 사본.with_name(f"{사본.stem}_{os.getpid()}.dxf")  # 두 명령이 같은 도면을 함께 바꿔도 반쯤 쓴 파일을 읽지 않게
+    try:
+        odafc.convert(str(원본), str(임시), version="R2018", audit=True, replace=True)
+        os.replace(임시, 사본)
+    except Exception:
+        임시.unlink(missing_ok=True)
+    if not 사본.is_file() or not 사본.stat().st_size:
+        return "이 DWG를 바꾸지 못했습니다(파일이 손상됐거나 암호가 걸렸거나 아주 새로운 판). 캐드에서 DXF로 저장해 주세요."
+    return ""
+
+
 def 자체시험():
     import contextlib
     import io
@@ -698,3 +755,16 @@ def 자체시험():
         with contextlib.redirect_stdout(io.StringIO()) as 글:
             _보고(r2, "옛.dxf", "새m.dxf")
         assert "맞춰 놓고" in 글.getvalue() and "AP: 2개 → 3개 (+1개)" in 글.getvalue(), 글.getvalue()
+        # DWG 넘기기: 변환기가 없는 PC에서도 도는 시험(가짜 변환)
+        (t / "평면.dwg").write_bytes(b"x")
+        (t / "곁").mkdir()
+        (t / "곁" / "평면.dwg").write_bytes(b"x")
+        with contextlib.redirect_stdout(io.StringIO()) as 글:
+            a = dwg바꾸기("to3d", ["이름", f'"{t / "평면.dwg"}"', "두께", "3"], lambda x, y: "")
+            b = dwg바꾸기("read", [str(t / "곁" / "평면.dwg")], lambda x, y: "")
+            assert dwg바꾸기("read", [str(t / "없는.dwg")], lambda x, y: "") is None
+            assert dwg바꾸기("read", [str(t / "평면.dwg")], lambda x, y: "못 바꿈") is None
+        assert a[0] == "이름" and a[1].endswith(".dxf") and a[2:] == ["두께", "3"], a
+        assert a[1] != b[0], "폴더만 다른 같은 이름의 DWG가 서로 덮음"
+        assert "파일이 없습니다" in 글.getvalue() and "못 바꿈" in 글.getvalue()
+        assert dwg바꾸기("takeoff", ["가.dwg"]) == ["가.dwg"]  # 스스로 읽는 명령은 그대로
