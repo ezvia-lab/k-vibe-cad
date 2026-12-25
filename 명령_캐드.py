@@ -2582,6 +2582,9 @@ def _oda경로찾기():
     return ""
 
 
+_낱말최대 = 30  # PDF 글자 개수 표·그림 범례에 올리는 낱말 수 상한
+
+
 def _pdf글자윤곽(조각들, 쪽크기):
     """글자가 윤곽선(짧은 선들의 닫힌 묶음)으로 그려진 PDF에서 글자 쪽 조각의 번호 집합을 돌려준다.
     이어진 선 묶음 중 크기가 쪽의 5% 이하이고 선이 8개 이상인 것이 서로 가까이 4개 이상 모여 있으면 글자로 본다.
@@ -2694,18 +2697,27 @@ def _pdf읽기(p, 축척, 쪽, 자료=None):
             가닥 += 1
             if 자료 is not None:
                 자료.setdefault("선", []).append((열쇠, 점들))
+                st = 자료.setdefault("선통계", {}).setdefault(열쇠, [0, 0.0])
+                st[0] += 1
+                if L * 배 >= 1.0:
+                    st[1] += L * 배
     글자, 낱말 = {}, []
     for w in page.get_text("words"):
         t = w[4].strip()
-        if 1 <= len(t) <= 12 and not t.replace(",", "").replace(".", "").isdigit():
+        if 1 <= len(t) <= 12 and any(ch.isalpha() for ch in t):
             글자[t] = 글자.get(t, 0) + 1
             낱말.append((t, (w[0] + w[2]) / 2, (w[1] + w[3]) / 2, w[3] - w[1]))
     개수 = {k_: v for k_, v in 글자.items() if v >= 2}
+    낱말종 = len(개수)
+    if 낱말종 > _낱말최대:
+        개수 = dict(sorted(개수.items(), key=lambda a: (-a[1], a[0]))[:_낱말최대])
     if 자료 is not None:
         자료["y아래"] = True
         자료["견본반경"] = 25.0
         자료["점"] = [(t, x, y) for t, x, y, _h in 낱말 if t in 개수]
     안내 = f"PDF {쪽}/{len(doc)}쪽, 축척 1:{축척:g}(말씀하신 값, 선 굵기·색별 길이이고 글자는 도면 안 글자 개수)"
+    if 낱말종 > _낱말최대:
+        안내 += f"; 되풀이되는 낱말 {낱말종}종 중 많이 나온 {_낱말최대}종만 표에 올림(숫자·기호만 있는 말은 뺌)"
     if 글자수:
         안내 += f"; 윤곽선으로 그려진 글자 {글자수}덩어리({글자길이:,.0f}m)는 길이에서 뺐고 그림에는 회색으로 남김"
     return 개수, 길이, 안내, 0
@@ -3484,11 +3496,11 @@ def _수량그림(path, 개수, 길이, 제외개수, 제외길이, 자료, 매�
 def _읽기옵션표(옵션):
     """옵션 말들 → dict(단위·축척·쪽·이름·매핑·그림·그림없음)"""
     옵션 = list(옵션)
-    out = {"축척": None, "쪽": 1, "이름": "", "매핑": "", "그림": "", "그림없음": False}
+    out = {"축척": None, "쪽": 1, "이름": "", "매핑": "", "그림": "", "그림없음": False, "벽만": ""}
     if "그림없음" in 옵션:
         옵션.remove("그림없음")
         out["그림없음"] = True
-    for key in ("축척", "쪽", "이름", "매핑", "그림"):
+    for key in ("축척", "쪽", "이름", "매핑", "그림", "벽만"):
         if key in 옵션:
             i = 옵션.index(key)
             v = 옵션[i + 1] if i + 1 < len(옵션) else ""
@@ -3577,6 +3589,18 @@ def _수량읽고매핑(file, 옵션):
     자료 = {}
     개수0, 길이0, 말, 겹침 = _도면읽기(file, o["단위"], o["축척"], o["쪽"], 자료)
     매핑 = _매핑읽기(o["매핑"])
+    if o["벽만"]:
+        import fnmatch
+        import glob
+        조각 = [t.strip().lower().replace(" ", "") for t in str(o["벽만"]).split(",") if t.strip()]
+        남길 = [k_ for k_ in 길이0 if any(fnmatch.fnmatchcase(_이름바꿈(k_, 매핑["선"]).lower().replace(" ", ""), "*" + t + "*") for t in 조각)]
+        if not 남길:
+            raise ValueError("'%s'에 맞는 선이 없습니다. 있는 선: %s" % (o["벽만"], ", ".join(sorted(길이0, key=lambda k_: -길이0[k_])[:8])))
+        매핑 = {"블록": dict(매핑["블록"]), "선": dict(매핑["선"])}  # 저장하지 않는 한 번짜리 제외
+        for k_ in 길이0:
+            if k_ not in 남길 and _이름바꿈(k_, 매핑["선"]) == k_:
+                매핑["선"][glob.escape(k_)] = "제외"
+        자료["벽만"] = (", ".join(조각), len(남길), len(길이0) - len(남길))
     개수, 길이, 뺀개수, 뺀길이 = _매핑적용(개수0, 길이0, 매핑)
     return o, 개수, 길이, 말, 겹침, 자료, 매핑, 뺀개수, 뺀길이, 개수0
 
@@ -3599,6 +3623,16 @@ def cmd_takeoff(file="", *옵션):
     print("레이어별 선 길이:" if 길이 else "선이 없습니다")
     for k_, v in sorted(길이.items(), key=lambda x: -x[1]):
         print(f"  {k_}: {v:,.2f}m")
+    if 자료.get("벽만"):
+        조, 남, 뺌 = 자료["벽만"]
+        print(f"벽만 보기: '{조}'가 들어간 선 {남}종만 세고 나머지 선 {뺌}종은 이번에만 뺐습니다(저장 안 됨, 그림에는 회색). 정말 벽인지 그림으로 확인해 주세요. 벽을 두 줄로 그린 도면이면 길이가 두 배로 잡힙니다.")
+    elif 자료.get("선통계") and 길이:
+        후보 = sorted(((k_, 자료["선통계"][k_]) for k_ in 길이 if k_ in 자료["선통계"]), key=lambda a: -a[1][1])
+        후보 = [(k_, st) for k_, st in 후보 if st[1] > 0][:4]
+        if 후보:
+            print("벽·외곽선만 세고 싶으면 아래 중 하나를 골라 같은 명령 끝에 `벽만 ○○`(○○는 아래 선 이름, 굵기만 써도 됨)을 붙이세요(1m 넘는 긴 선이 많은 순. 빗금·치수선·가구가 섞여 있을 수 있음):")
+            for k_, st in 후보:
+                print(f"  {k_}: 가닥 {st[0]:,}개, 1m 넘는 선 합 {st[1]:,.0f}m → 벽만 {k_.replace(' ', '')}")
     if 뺀개수 or 뺀길이:
         print("제외하기로 한 것(세지 않음): " + ", ".join([f"블록 {n} {v}개" for n, v in 뺀개수.items()] + [f"선 {n} {v:,.1f}m" for n, v in 뺀길이.items()]))
     if 겹침:
@@ -4039,6 +4073,56 @@ def _pdf글자시험():
     assert 결과[0][2] == len(글자), "뺀 글자는 회색 그림으로 남아야 함"
 
 
+def _pdf벽시험():
+    """PDF에서 벽 굵기만 고르기와 긴 낱말 표 줄이기(가짜 도면)."""
+    try:
+        import pymupdf as fz
+    except ImportError:
+        try:
+            import fitz as fz
+        except ImportError:
+            return
+    import contextlib
+    import io
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        f = Path(td) / "w.pdf"
+        doc = fz.open()
+        pg = doc.new_page(width=1000, height=800)
+        for a, b in (((50, 50), (950, 50)), ((950, 50), (950, 750)), ((950, 750), (50, 750)), ((50, 750), (50, 50))):
+            pg.draw_line(a, b, color=(0, 0, 0), width=3.0)
+        for k in range(8):
+            pg.draw_line((100 + k * 100, 100), (100 + k * 100, 700), color=(0, 0, 1), width=0.3)
+        for k in range(40):  # 두 번씩 나오는 서로 다른 낱말 40종
+            pg.insert_text((60 + (k % 10) * 80, 120 + (k // 10) * 40), "WRD%02d" % k, fontsize=8)
+            pg.insert_text((60 + (k % 10) * 80, 420 + (k // 10) * 40), "WRD%02d" % k, fontsize=8)
+        for _ in range(3):
+            pg.insert_text((60, 600), "52/85", fontsize=8)
+            pg.insert_text((200, 600), "-", fontsize=8)
+        doc.save(str(f))
+        doc.close()
+        sv = Path(td) / "w.svg"
+        b0 = io.StringIO()
+        with contextlib.redirect_stdout(b0):
+            cmd_takeoff(str(f), "축척", "100", "그림", str(sv))
+        t0 = b0.getvalue()
+        assert "벽만 색#000000굵기3.00" in t0, "벽 후보 안내"
+        assert "52/85" not in t0 and "  -:" not in t0, "숫자·기호 낱말은 빼야 함"
+        assert t0.count("WRD") == _낱말최대 and "중 많이 나온" in t0, "낱말 표는 상한까지만"
+        sv1 = Path(td) / "w1.svg"
+        b1 = io.StringIO()
+        with contextlib.redirect_stdout(b1):
+            cmd_takeoff(str(f), "축척", "100", "벽만", "굵기3.00", "그림", str(sv1))
+        t1 = b1.getvalue()
+        assert "벽만 보기" in t1 and "굵기0.30" in t1.split("제외하기로")[1], "나머지 선은 제외로 표시"
+        assert "굵기0.30" not in t1.split("제외하기로")[0].split("레이어별")[1], "벽 굵기만 센다"
+        assert "m" in t1 and sv1.exists()
+        b2 = io.StringIO()
+        with contextlib.redirect_stdout(b2):
+            cmd_takeoff(str(f), "축척", "100", "벽만", "굵기9.99", "그림없음")
+        assert "맞는 선이 없습니다" in b2.getvalue(), "없는 굵기 안내"
+
+
 def 자체시험():
     import contextlib
     import io
@@ -4226,6 +4310,7 @@ def 자체시험():
         _표시시험()
         _덩어리시험()
         _pdf글자시험()
+        _pdf벽시험()
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
