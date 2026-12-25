@@ -2650,7 +2650,8 @@ def _pdf읽기(p, 축척, 쪽, 자료=None):
     except Exception:
         raise ValueError("PDF를 열 수 없습니다(손상됐거나 암호가 걸림). 스캔·사진 PDF는 `qty`로 AI가 눈으로 센 수량표를 쓰세요.")
     if not doc.page_count or not doc[0].get_drawings():
-        raise ValueError("이 PDF에는 선(벡터)이 없어 스캔·사진 PDF로 보입니다. AI가 눈으로 보고 세어서 `qty` 수량표로 견적을 냅니다.")
+        그림수 = len(doc[0].get_images()) if doc.page_count else 0
+        raise ValueError(f"이 PDF에는 선(벡터)이 없어 스캔·사진 PDF로 보입니다(첫 쪽에 그림 {그림수}장, 전체 {doc.page_count}쪽). 프로그램은 못 세니 AI가 쪽마다 눈으로 보고 세어서 `qty 이름 AP=5 케이블=17m …` 수량표로 견적을 냅니다. 도면에 축척(예: 1:100)이 적혀 있으면 길이도 환산합니다.")
     if not 1 <= 쪽 <= len(doc):
         raise ValueError(f"쪽은 1~{len(doc)} 사이로 말해 주세요")
     page = doc[쪽 - 1]
@@ -2896,9 +2897,9 @@ def _매핑경로(경로=""):
 def _매핑읽기(경로=""):
     f = _매핑경로(경로)
     if not f.exists():
-        return {"블록": {}, "선": {}}
+        return {"블록": {}, "선": {}, "벽만": ""}
     d = json.loads(f.read_text(encoding="utf-8-sig"))
-    return {"블록": dict(d.get("블록", {})), "선": dict(d.get("선", {}))}
+    return {"블록": dict(d.get("블록", {})), "선": dict(d.get("선", {})), "벽만": str(d.get("벽만", "") or "")}
 
 
 def _이름바꿈(이름, 규칙):
@@ -3496,11 +3497,11 @@ def _수량그림(path, 개수, 길이, 제외개수, 제외길이, 자료, 매�
 def _읽기옵션표(옵션):
     """옵션 말들 → dict(단위·축척·쪽·이름·매핑·그림·그림없음)"""
     옵션 = list(옵션)
-    out = {"축척": None, "쪽": 1, "이름": "", "매핑": "", "그림": "", "그림없음": False, "벽만": ""}
+    out = {"축척": None, "쪽": 1, "이름": "", "매핑": "", "그림": "", "그림없음": False, "벽만": "", "표": ""}
     if "그림없음" in 옵션:
         옵션.remove("그림없음")
         out["그림없음"] = True
-    for key in ("축척", "쪽", "이름", "매핑", "그림", "벽만"):
+    for key in ("축척", "쪽", "이름", "매핑", "그림", "벽만", "표"):
         if key in 옵션:
             i = 옵션.index(key)
             v = 옵션[i + 1] if i + 1 < len(옵션) else ""
@@ -3527,9 +3528,19 @@ def cmd_map(*a):
                 print(f"{종류}:")
                 for p_, t in m[종류].items():
                     print(f"  {p_} → {t}")
-        if not (m["블록"] or m["선"]):
+        if m["벽만"]:
+            print(f"벽만 기본값(PDF takeoff에 자동 적용): {m['벽만']}")
+        if not (m["블록"] or m["선"] or m["벽만"]):
             print("저장된 결정이 없습니다. 예: map 블록 *$변기 변기 / map 선 CEN 제외 / map 굵기 0.36 제외")
         return
+    if a[0] == "벽만":
+        m = _매핑읽기(경로)
+        if len(a) < 2:
+            return print("쓰는 법: map 벽만 색#000000굵기4.91 (PDF takeoff 때 이 선만 벽으로 셈, 쉼표로 여러 개) / map 벽만 지우기")
+        m["벽만"] = "" if a[1] == "지우기" else " ".join(a[1:])
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+        return print("벽만 기본값을 지웠습니다" if not m["벽만"] else f"저장했습니다: 벽만 기본값 {m['벽만']} (이후 PDF takeoff·estimate에 자동 적용, 안 맞는 PDF는 전체를 셈, 끄려면 `벽만 전체` 또는 map 벽만 지우기)")
     if a[0] == "지우기":
         if len(a) < 3:
             return print("쓰는 법: map 지우기 블록|선 패턴")
@@ -3589,24 +3600,33 @@ def _수량읽고매핑(file, 옵션):
     자료 = {}
     개수0, 길이0, 말, 겹침 = _도면읽기(file, o["단위"], o["축척"], o["쪽"], 자료)
     매핑 = _매핑읽기(o["매핑"])
+    저장쓴 = False
+    if o["벽만"] == "전체":
+        o["벽만"] = ""
+    elif not o["벽만"] and 매핑.get("벽만") and str(file).lower().endswith(".pdf"):
+        o["벽만"], 저장쓴 = 매핑["벽만"], True
     if o["벽만"]:
         import fnmatch
         import glob
         조각 = [t.strip().lower().replace(" ", "") for t in str(o["벽만"]).split(",") if t.strip()]
         남길 = [k_ for k_ in 길이0 if any(fnmatch.fnmatchcase(_이름바꿈(k_, 매핑["선"]).lower().replace(" ", ""), "*" + t + "*") for t in 조각)]
-        if not 남길:
+        if not 남길 and 저장쓴:
+            자료["벽만없음"] = o["벽만"]
+            o["벽만"] = ""
+        elif not 남길:
             raise ValueError("'%s'에 맞는 선이 없습니다. 있는 선: %s" % (o["벽만"], ", ".join(sorted(길이0, key=lambda k_: -길이0[k_])[:8])))
+    if o["벽만"]:
         매핑 = {"블록": dict(매핑["블록"]), "선": dict(매핑["선"])}  # 저장하지 않는 한 번짜리 제외
         for k_ in 길이0:
             if k_ not in 남길 and _이름바꿈(k_, 매핑["선"]) == k_:
                 매핑["선"][glob.escape(k_)] = "제외"
-        자료["벽만"] = (", ".join(조각), len(남길), len(길이0) - len(남길))
+        자료["벽만"] = (", ".join(조각), len(남길), len(길이0) - len(남길), 저장쓴)
     개수, 길이, 뺀개수, 뺀길이 = _매핑적용(개수0, 길이0, 매핑)
     return o, 개수, 길이, 말, 겹침, 자료, 매핑, 뺀개수, 뺀길이, 개수0
 
 
 def cmd_takeoff(file="", *옵션):
-    """takeoff 도면.dxf [단위] [그림 파일.svg|그림없음] [매핑 파일.json] — 블록 개수·레이어별 길이를 세고, 센 자리를 색·번호로 그린 그림(SVG)을 만든다."""
+    """takeoff 도면.dxf [단위] [그림 파일.svg|그림없음] [매핑 파일.json] [표 파일.csv] [벽만 굵기값|전체] — 블록 개수·레이어별 길이를 세고, 센 자리를 색·번호로 그린 그림(SVG)을 만든다."""
     if not file:
         return print("쓰는 법: takeoff 도면.dxf [단위]   (DXF·DWG·벡터 PDF. 센 자리를 색·번호로 그린 수량표시.svg도 만듭니다)")
     try:
@@ -3624,8 +3644,13 @@ def cmd_takeoff(file="", *옵션):
     for k_, v in sorted(길이.items(), key=lambda x: -x[1]):
         print(f"  {k_}: {v:,.2f}m")
     if 자료.get("벽만"):
-        조, 남, 뺌 = 자료["벽만"]
-        print(f"벽만 보기: '{조}'가 들어간 선 {남}종만 세고 나머지 선 {뺌}종은 이번에만 뺐습니다(저장 안 됨, 그림에는 회색). 정말 벽인지 그림으로 확인해 주세요. 벽을 두 줄로 그린 도면이면 길이가 두 배로 잡힙니다.")
+        조, 남, 뺌, 저장쓴 = 자료["벽만"]
+        print(f"벽만 보기{'(저장해 둔 기본값, 전체를 보려면 `벽만 전체`)' if 저장쓴 else ''}: '{조}'가 들어간 선 {남}종만 세고 나머지 선 {뺌}종은 이번에만 뺐습니다(파일에 저장 안 됨, 그림에는 회색). 정말 벽인지 그림으로 확인해 주세요. 벽을 두 줄로 그린 도면이면 길이가 두 배로 잡힙니다.")
+    else:
+        if 자료.get("벽만없음"):
+            print(f"저장해 둔 벽만 기본값 '{자료['벽만없음']}'에 맞는 선이 이 PDF에 없어 전체 선을 셌습니다(바꾸려면 `map 벽만 이름`, 끄려면 `map 벽만 지우기`).")
+    if 자료.get("벽만"):
+        pass
     elif 자료.get("선통계") and 길이:
         후보 = sorted(((k_, 자료["선통계"][k_]) for k_ in 길이 if k_ in 자료["선통계"]), key=lambda a: -a[1][1])
         후보 = [(k_, st) for k_, st in 후보 if st[1] > 0][:4]
@@ -3654,6 +3679,11 @@ def cmd_takeoff(file="", *옵션):
             _그림소식(정보)
         except (ValueError, OSError) as e:
             print(f"그림은 만들지 못했습니다: {e}")
+    if o["표"]:
+        try:
+            print(f"표 파일: {_수량표쓰기(o['표'], 개수, 길이)}  (엑셀로 열림)")
+        except OSError as e:
+            print(f"표 파일은 만들지 못했습니다: {e}")
     print("도면에 그려진 만큼만 셉니다(여유 길이·수직 구간·그리지 않은 부분은 빠짐). 레이어·블록 이름이 제각각이면 어떤 것이 무엇인지 알려 주세요(map으로 저장). " + REF)
 
 
@@ -4123,6 +4153,793 @@ def _pdf벽시험():
         assert "맞는 선이 없습니다" in b2.getvalue(), "없는 굵기 안내"
 
 
+# ───────── 캐드 고수도 하기 싫은 노가다 줄이기 (모두 참고용) ─────────
+
+def _키값(a, 키들):
+    """말 목록에서 `키 값…`을 뽑는다. 키들 = {키: 값 개수} → (남은 말, {키: [값…]})"""
+    a, 값 = list(a), {}
+    for k_, n in 키들.items():
+        if k_ in a:
+            i = a.index(k_)
+            값[k_] = a[i + 1:i + 1 + n]
+            a = a[:i] + a[i + 1 + n:]
+    return a, 값
+
+
+def _dxf열기(path, 단위=""):
+    """DXF·DWG를 열어 (doc, 도면 1칸=몇 m, 단위말)을 돌려준다."""
+    try:
+        import ezdxf
+    except ImportError:
+        raise ValueError("ezdxf가 없어 도면을 못 읽습니다")
+    p = Path(path)
+    if not p.exists():
+        raise ValueError(f"파일이 없습니다: {path}")
+    ext, doc = p.suffix.lower(), None
+    if ext == ".dwg":
+        try:
+            from ezdxf.addons import odafc
+            _oda경로찾기()
+            if not odafc.is_installed():
+                raise ImportError
+            doc = odafc.readfile(str(p))
+        except ImportError:
+            raise ValueError("DWG는 변환 프로그램(ODA File Converter 등)이 있어야 읽습니다. 캐드에서 DXF로 저장해 주시거나 변환 프로그램 설치 승인을 받아야 합니다.")
+        except Exception as e:
+            raise ValueError(f"DWG를 변환하지 못했습니다: {e}")
+    elif ext == ".dxf":
+        try:
+            doc = ezdxf.readfile(str(p))
+        except Exception:
+            try:
+                from ezdxf import recover
+                doc, _ = recover.readfile(str(p))
+            except Exception as e:
+                raise ValueError(f"DXF를 읽지 못했습니다: {e}")
+    else:
+        raise ValueError("이 명령은 DXF·DWG만 읽습니다(PDF·사진은 takeoff·qty)")
+    쓴 = {"mm": 0.001, "cm": 0.01, "m": 1.0, "인치": 0.0254, "피트": 0.3048}
+    if 단위:
+        if 단위 not in 쓴:
+            raise ValueError("단위는 mm·cm·m·인치·피트 중에서 말해 주세요")
+        return doc, 쓴[단위], f"{단위}(말씀하신 값)"
+    코드 = doc.header.get("$INSUNITS", 0)
+    if 코드 in _도면단위:
+        이름, 배 = _도면단위[코드]
+        return doc, 배, f"{이름}(도면에 적힌 값)"
+    return doc, 0.001, "mm(도면에 단위가 없어 가정, 아니면 단위를 말해 주세요)"
+
+
+def _모든도형(doc):
+    """(도형, 있는 곳) — 모형·배치 도면·블록 안을 모두."""
+    for lay in doc.layouts:
+        for e in lay:
+            yield e, ("모형" if lay.name == "Model" else lay.name)
+    for b in doc.blocks:
+        if b.name.startswith("*"):
+            continue
+        for e in b:
+            yield e, "블록 " + b.name
+
+
+def _선점(e):
+    """선·폴리선·호·스플라인 → 점 목록(도면 단위)"""
+    from ezdxf import path as ezpath
+    try:
+        return [(q.x, q.y) for q in ezpath.make_path(e).flattening(0.01)]
+    except Exception:
+        return []
+
+
+def _면적계산(pts):
+    s = 0.0
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        s += x1 * y2 - x2 * y1
+    return abs(s) / 2
+
+
+def _표쓰기(경로, 머리, 줄들):
+    import csv
+    f = Path(경로)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with open(f, "w", newline="", encoding="utf-8-sig") as fp:
+        w = csv.writer(fp)
+        w.writerow(머리)
+        w.writerows(줄들)
+    return str(f)
+
+
+def _수량표쓰기(경로, 개수, 길이):
+    줄 = [("블록(기호)", k_, v, "개") for k_, v in sorted(개수.items(), key=lambda x: -x[1])]
+    줄 += [("선 길이", k_, round(v, 2), "m") for k_, v in sorted(길이.items(), key=lambda x: -x[1])]
+    return _표쓰기(경로, ("종류", "이름", "수량", "단위"), 줄)
+
+
+def _산출폴더(이름):
+    return _k().ROOT / "projects" / 이름
+
+
+def cmd_area(file="", *opt):
+    """area 도면.dxf [단위] [레이어 이름] [표 파일.csv] — 닫힌 선·원의 넓이를 레이어별로 ㎡·평으로 모은다."""
+    if not file:
+        return print("쓰는 법: area 도면.dxf [단위] [레이어 이름] [표 파일.csv]   (닫힌 폴리선·원의 넓이. 방·구역을 레이어별로 모읍니다)")
+    a, kv = _키값(opt, {"레이어": 1, "표": 1})
+    try:
+        doc, 배, 말 = _dxf열기(file, a[0] if a else "")
+    except ValueError as e:
+        return print(e)
+    층 = kv.get("레이어", [""])[0] if kv.get("레이어") else ""
+    합, 수, 본 = {}, {}, set()
+    for e in doc.modelspace():
+        t = e.dxftype()
+        if 층 and e.dxf.layer != 층:
+            continue
+        if t == "CIRCLE":
+            S = math.pi * e.dxf.radius ** 2 * 배 * 배
+            열쇠 = ("C", e.dxf.layer, round(e.dxf.center.x, 3), round(e.dxf.center.y, 3), round(e.dxf.radius, 3))
+        elif t in ("LWPOLYLINE", "POLYLINE") and (e.closed if t == "LWPOLYLINE" else e.is_closed):
+            pts = _선점(e)
+            if len(pts) < 3:
+                continue
+            S = _면적계산(pts) * 배 * 배
+            열쇠 = ("P", e.dxf.layer, round(S, 4), round(pts[0][0], 3), round(pts[0][1], 3))
+        else:
+            continue
+        if 열쇠 in 본:
+            continue
+        본.add(열쇠)
+        합[e.dxf.layer] = 합.get(e.dxf.layer, 0) + S
+        수[e.dxf.layer] = 수.get(e.dxf.layer, 0) + 1
+    print(f"도면 단위: {말}")
+    if not 합:
+        return print("닫힌 폴리선·원이 없습니다(선(LINE)으로만 둘러싼 방은 못 셉니다. 캐드에서 닫힌 폴리선으로 바꾸거나 알려 주세요)." + (f" 레이어 '{층}' 확인." if 층 else ""))
+    print("레이어별 넓이(닫힌 선·원):")
+    줄 = []
+    for k_, v in sorted(합.items(), key=lambda x: -x[1]):
+        print(f"  {k_}: {수[k_]}개, {v:,.2f}㎡ ({v / 3.3058:,.1f}평)")
+        줄.append((k_, 수[k_], round(v, 2), round(v / 3.3058, 1)))
+    T = sum(합.values())
+    print(f"합계: {sum(수.values())}개, {T:,.2f}㎡ ({T / 3.3058:,.1f}평)")
+    if "표" in kv and kv["표"]:
+        print("표 파일:", _표쓰기(kv["표"][0], ("레이어", "개수", "넓이㎡", "평"), 줄))
+    print("안쪽에 또 닫힌 선(기둥·구멍)이 있으면 겹쳐 더해집니다(빼려면 알려 주세요). 해치·선으로만 그린 방은 안 셉니다. 1평=3.3058㎡. " + REF)
+
+
+def cmd_lenlist(file="", *opt):
+    """lenlist 도면.dxf [단위] [레이어 이름] [표 파일.csv] — 선·폴리선·호의 길이를 하나씩 적은 표와 합계(m)."""
+    if not file:
+        return print("쓰는 법: lenlist 도면.dxf [단위] [레이어 이름] [표 파일.csv]   (선마다 길이를 적은 목록)")
+    a, kv = _키값(opt, {"레이어": 1, "표": 1})
+    try:
+        doc, 배, 말 = _dxf열기(file, a[0] if a else "")
+    except ValueError as e:
+        return print(e)
+    층 = kv.get("레이어", [""])[0] if kv.get("레이어") else ""
+    줄, 본 = [], set()
+    for e in doc.modelspace():
+        if e.dxftype() not in _길이종류 or (층 and e.dxf.layer != 층):
+            continue
+        pts = _선점(e)
+        if len(pts) < 2:
+            continue
+        열쇠 = (e.dxftype(), e.dxf.layer, tuple(round(v, 3) for q in (pts[0], pts[-1], pts[len(pts) // 2]) for v in q))
+        if 열쇠 in 본:
+            continue
+        본.add(열쇠)
+        L = sum(math.dist(p, q) for p, q in zip(pts, pts[1:])) * 배
+        줄.append((e.dxftype(), e.dxf.layer, round(pts[0][0], 2), round(pts[0][1], 2), round(L, 3)))
+    print(f"도면 단위: {말}")
+    if not 줄:
+        return print("길이를 잴 선이 없습니다" + (f"(레이어 '{층}' 확인)" if 층 else ""))
+    줄.sort(key=lambda r: -r[4])
+    print(f"선 {len(줄)}개 (긴 순, 위 30개만 화면에):")
+    for r in 줄[:30]:
+        print(f"  {r[4]:,.3f}m  {r[0]}  {r[1]}  시작({r[2]:g}, {r[3]:g})")
+    print(f"합계: {sum(r[4] for r in 줄):,.2f}m (겹친 선은 한 번만)")
+    if "표" in kv and kv["표"]:
+        print("표 파일:", _표쓰기(kv["표"][0], ("종류", "레이어", "시작x", "시작y", "길이m"), 줄))
+    print("선 하나하나의 도면상 길이입니다(여유 길이·수직 구간은 빠짐). " + REF)
+
+
+def cmd_audit(file="", *opt):
+    """audit 도면.dxf [단위] [정리본 파일.dxf] — 겹친 선·길이 0 선·쓰지 않는 레이어와 블록·멀리 떨어진 낙서를 찾는다(원본은 그대로)."""
+    if not file:
+        return print("쓰는 법: audit 도면.dxf [단위] [정리본 파일.dxf]   (도면 청소 점검: 먼저 찾기만 하고, 정리본을 말해야 겹친 선만 지운 사본을 만듭니다)")
+    a, kv = _키값(opt, {"정리본": 1})
+    try:
+        doc, 배, 말 = _dxf열기(file, a[0] if a else "")
+    except ValueError as e:
+        return print(e)
+    msp = doc.modelspace()
+    보, 중복, 영, 작은, 점들 = set(), [], [], [], []
+    for e in msp:
+        t, 층 = e.dxftype(), e.dxf.layer
+        L = None
+        if t == "LINE":
+            s, d = e.dxf.start, e.dxf.end
+            L = math.dist((s.x, s.y, s.z), (d.x, d.y, d.z)) * 배
+            열쇠 = ("L", 층, tuple(sorted([(round(s.x, 3), round(s.y, 3)), (round(d.x, 3), round(d.y, 3))])))
+            점들.append((s.x, s.y))
+        elif t == "CIRCLE":
+            c = e.dxf.center
+            열쇠 = ("C", 층, round(c.x, 3), round(c.y, 3), round(e.dxf.radius, 3))
+            점들.append((c.x, c.y))
+        elif t == "INSERT":
+            q = e.dxf.insert
+            열쇠 = ("I", 층, e.dxf.name, round(q.x, 3), round(q.y, 3), round(e.dxf.get("rotation", 0), 2))
+            점들.append((q.x, q.y))
+        elif t == "TEXT":
+            q = e.dxf.insert
+            열쇠 = ("T", 층, e.dxf.text, round(q.x, 3), round(q.y, 3))
+            점들.append((q.x, q.y))
+        else:
+            continue
+        if L is not None and L < 0.0001:
+            영.append(e)
+            continue
+        if L is not None and L < 0.002:
+            작은.append(e)
+        if 열쇠 in 보:
+            중복.append(e)
+        else:
+            보.add(열쇠)
+    쓴층 = {e.dxf.layer for e, _ in _모든도형(doc) if e.dxf.hasattr("layer")}
+    빈층 = sorted(l.dxf.name for l in doc.layers if l.dxf.name not in 쓴층 and l.dxf.name not in ("0", "Defpoints"))
+    부름 = {e.dxf.name for e, _ in _모든도형(doc) if e.dxftype() == "INSERT"}
+    안쓴블록 = sorted(b.name for b in doc.blocks if not b.name.startswith("*") and b.name not in 부름)
+    먼 = []
+    if len(점들) >= 8:
+        xs, ys = sorted(p[0] for p in 점들), sorted(p[1] for p in 점들)
+        mx, my = xs[len(xs) // 2], ys[len(ys) // 2]
+        거리 = sorted(math.hypot(p[0] - mx, p[1] - my) for p in 점들)
+        r = 거리[int(len(거리) * 0.9)]
+        if r > 0:
+            먼 = [p for p in 점들 if math.hypot(p[0] - mx, p[1] - my) > 20 * r]
+        본점 = [p for p in 점들 if p not in 먼] or 점들
+        가로 = (max(p[0] for p in 본점) - min(p[0] for p in 본점)) * 배
+        세로 = (max(p[1] for p in 본점) - min(p[1] for p in 본점)) * 배
+    else:
+        가로 = 세로 = 0
+    print(f"도면 단위: {말}")
+    print(f"점검 결과(모형 공간 {len(msp)}개 도형):")
+    print(f"  같은 자리에 겹친 선·원·블록·글자: {len(중복)}개")
+    print(f"  길이 0인 선: {len(영)}개 / 2mm보다 짧은 선: {len(작은)}개")
+    print(f"  아무것도 안 그려진 레이어: {len(빈층)}개" + (" → " + ", ".join(빈층[:8]) + (" …" if len(빈층) > 8 else "") if 빈층 else ""))
+    print(f"  어디서도 안 불러온 블록: {len(안쓴블록)}개" + (" → " + ", ".join(안쓴블록[:8]) + (" …" if len(안쓴블록) > 8 else "") if 안쓴블록 else ""))
+    print(f"  본 도면에서 아주 멀리 떨어진 점(낙서·잘못 둔 물건 후보): {len(먼)}개" + (f", 가장 먼 것은 중심에서 약 {max(math.hypot(p[0] - mx, p[1] - my) for p in 먼) * 배:,.0f}m" if 먼 else ""))
+    if 가로 and 세로:
+        print(f"  본 도면 크기 약 {가로:,.1f}m × {세로:,.1f}m — 실제 건물·부품 크기와 맞는지 보세요" + (" (단위가 틀렸을 수 있습니다)" if max(가로, 세로) < 0.5 or max(가로, 세로) > 5000 else ""))
+    if "정리본" in kv and kv["정리본"]:
+        대상 = Path(kv["정리본"][0])
+        if 대상.resolve() == Path(file).resolve():
+            return print("원본과 같은 이름은 쓰지 않습니다. 다른 이름을 말해 주세요.")
+        n = 0
+        for e in 중복 + 영:
+            try:
+                msp.delete_entity(e)
+                n += 1
+            except Exception:
+                pass
+        대상.parent.mkdir(parents=True, exist_ok=True)
+        doc.saveas(str(대상))
+        print(f"정리본: {대상} (겹친 것·길이 0인 선 {n}개만 지웠고, 레이어·블록·멀리 있는 것은 그대로 둠. 원본은 안 고침)")
+    elif 중복 or 영:
+        print("겹친 선·길이 0 선만 지운 사본을 원하면 `audit 파일 정리본 새이름.dxf`라고 말씀하세요.")
+    print("찾아 주기만 하는 점검입니다. 쓰지 않는 레이어·블록과 멀리 있는 것은 지울지 사람이 정합니다. " + REF)
+
+
+def _글자들(doc):
+    """(도형, 글자, 있는 곳) — TEXT·MTEXT·블록 속성(ATTRIB)·속성 정의"""
+    for e, 곳 in _모든도형(doc):
+        t = e.dxftype()
+        if t in ("TEXT", "ATTDEF"):
+            yield e, e.dxf.text, 곳
+        elif t == "MTEXT":
+            yield e, e.text, 곳
+        elif t == "INSERT":
+            for at in e.attribs:
+                yield at, at.dxf.text, 곳
+
+
+def cmd_textfind(file="", 찾기="", *opt):
+    """textfind 도면.dxf 찾을글자 [단위] — 글자·MTEXT·블록 속성에서 찾아 위치와 함께 나열한다."""
+    if not file or not 찾기:
+        return print("쓰는 법: textfind 도면.dxf 찾을글자   (도면 전체의 글자에서 찾아 레이어·좌표를 나열)")
+    try:
+        doc, 배, 말 = _dxf열기(file, opt[0] if opt else "")
+    except ValueError as e:
+        return print(e)
+    찾음 = [(e, t, 곳) for e, t, 곳 in _글자들(doc) if 찾기 in (t or "")]
+    if not 찾음:
+        return print(f"'{찾기}'가 들어간 글자가 없습니다(글자가 선으로 그려진 도면은 못 찾습니다).")
+    print(f"'{찾기}'가 들어간 글자 {len(찾음)}개 (위 40개만 화면에):")
+    for e, t, 곳 in 찾음[:40]:
+        try:
+            q = e.dxf.insert
+            자리 = f"({q.x:g}, {q.y:g})"
+        except Exception:
+            자리 = "(위치 모름)"
+        print(f"  [{e.dxftype()}] {e.dxf.layer} {자리} {곳}: {(t or '').strip()[:60]}")
+    print("블록 안 글자는 그 블록 기준 좌표입니다. " + REF)
+
+
+def cmd_textfix(file="", 찾기="", 바꾸기=None, *opt):
+    """textfix 도면.dxf 찾을글자 새글자 [저장 파일.dxf] — 도면 전체 글자(글자·MTEXT·블록 속성)를 한 번에 바꾼 사본을 만든다(원본은 그대로)."""
+    if not file or not 찾기 or 바꾸기 is None:
+        return print("쓰는 법: textfix 도면.dxf 찾을글자 새글자 [저장 파일.dxf]   (예: 도면 이름·날짜·개정 글자 일괄 교체, 원본은 안 고침)")
+    a, kv = _키값(opt, {"저장": 1})
+    try:
+        doc, 배, 말 = _dxf열기(file, "")
+    except ValueError as e:
+        return print(e)
+    바뀜, 곳수 = [], 0
+    for e, t, 곳 in _글자들(doc):
+        if t and 찾기 in t:
+            새 = t.replace(찾기, 바꾸기)
+            곳수 += t.count(찾기)
+            if e.dxftype() == "MTEXT":
+                e.text = 새
+            else:
+                e.dxf.text = 새
+            바뀜.append((t, 새))
+    if not 바뀜:
+        return print(f"'{찾기}'가 들어간 글자가 없어 아무것도 바꾸지 않았습니다(MTEXT 서식 코드 사이에 글자가 끼어 있으면 못 찾을 수 있습니다).")
+    기본 = _산출폴더("글자바꾸기") / (Path(file).stem + "_수정.dxf")
+    대상 = Path(kv["저장"][0]) if kv.get("저장") else (Path(a[0]) if a and a[0].lower().endswith(".dxf") else 기본)
+    if 대상.exists() and 대상.resolve() == Path(file).resolve():
+        return print("원본과 같은 이름은 쓰지 않습니다. 다른 이름을 말해 주세요.")
+    대상.parent.mkdir(parents=True, exist_ok=True)
+    doc.saveas(str(대상))
+    print(f"'{찾기}' → '{바꾸기}': 글자 {len(바뀜)}개({곳수}곳)를 바꿨습니다.")
+    for 전, 후 in 바뀜[:8]:
+        print(f"  {전.strip()[:40]}  →  {후.strip()[:40]}")
+    print(f"저장: {대상}  (원본은 그대로. 캐드에서 열어 확인하세요) " + REF)
+
+
+def cmd_attrib(file="", *opt):
+    """attrib 도면.dxf [단위] [표 파일.csv] — 블록 속성(장비명·번호·규격 등)을 엑셀 표로 뽑는다."""
+    if not file:
+        return print("쓰는 법: attrib 도면.dxf [표 파일.csv]   (블록에 붙은 속성 글자를 한 장 표로)")
+    a, kv = _키값(opt, {"표": 1})
+    try:
+        doc, 배, 말 = _dxf열기(file, a[0] if a else "")
+    except ValueError as e:
+        return print(e)
+    행, 태그 = [], []
+    for e in doc.modelspace():
+        if e.dxftype() != "INSERT" or not e.attribs:
+            continue
+        v = {at.dxf.tag: at.dxf.text for at in e.attribs}
+        for t in v:
+            if t not in 태그:
+                태그.append(t)
+        q = e.dxf.insert
+        행.append((e.dxf.name, e.dxf.layer, round(q.x, 2), round(q.y, 2), v))
+    if not 행:
+        return print("속성이 붙은 블록이 없습니다.")
+    머리 = ["블록", "레이어", "x", "y"] + 태그
+    줄 = [[n, l, x, y] + [v.get(t, "") for t in 태그] for n, l, x, y, v in 행]
+    기본 = _산출폴더("속성표") / (Path(file).stem + ".csv")
+    f = _표쓰기(kv["표"][0] if kv.get("표") else 기본, 머리, 줄)
+    print(f"속성 있는 블록 {len(행)}개, 속성 {len(태그)}종({', '.join(태그[:8])}):")
+    for r in 줄[:12]:
+        print("  " + " | ".join(str(c) for c in r))
+    print(f"표 파일: {f}  (엑셀로 열림) " + REF)
+
+
+def cmd_dimcheck(file="", *opt):
+    """dimcheck 도면.dxf [단위] — 치수선의 손으로 고친 글자가 실제 잰 값과 다른 곳을 찾는다."""
+    if not file:
+        return print("쓰는 법: dimcheck 도면.dxf   (치수 글자를 손으로 바꿔 둔 곳이 실제 길이와 맞는지)")
+    try:
+        doc, 배, 말 = _dxf열기(file, opt[0] if opt else "")
+    except ValueError as e:
+        return print(e)
+    총 = 0
+    덮음, 어긋남, 글자만 = 0, [], 0
+    for e in doc.modelspace():
+        if e.dxftype() != "DIMENSION":
+            continue
+        총 += 1
+        글 = (e.dxf.get("text", "") or "").strip()
+        if 글 in ("", "<>", " "):
+            continue
+        덮음 += 1
+        if (e.dxf.dimtype & 7) in (2, 5):  # 각도
+            continue
+        m = re.search(r"\d[\d,]*\.?\d*", 글)
+        if not m:
+            글자만 += 1
+            continue
+        try:
+            적힌 = float(m.group().replace(",", ""))
+            잼 = float(e.get_measurement())
+        except Exception:
+            continue
+        차 = abs(적힌 - 잼)
+        if 차 > max(0.5, 잼 * 0.005):
+            비 = 적힌 / 잼 if 잼 else 0
+            단위탓 = any(abs(비 / (10 ** k) - 1) < 0.02 for k in (-3, -2, -1, 1, 2, 3)) if 비 else False
+            어긋남.append((글, 잼, e.dxf.layer, 단위탓))
+    print(f"도면 단위: {말}")
+    print(f"치수선 {총}개, 그중 글자를 손으로 바꿔 둔 것 {덮음}개" + (f"(숫자 없는 글자 {글자만}개)" if 글자만 else ""))
+    if not 어긋남:
+        print("손으로 바꾼 숫자가 실제 잰 값과 다른 곳은 없습니다." if 덮음 else "손으로 바꾼 치수는 없습니다.")
+    else:
+        print(f"적힌 숫자와 실제 잰 값이 다른 치수 {len(어긋남)}개:")
+        for 글, 잼, 층, 탓 in 어긋남[:30]:
+            print(f"  [{층}] 적힘 '{글}' ≠ 실제 {잼:,.2f}" + ("  (10배·100배·1000배 차이: 단위만 다르게 적었을 수 있음)" if 탓 else ""))
+    print("각도 치수는 안 봅니다. 일부러 바꾼 치수일 수도 있으니 사람이 확인하세요. " + REF)
+
+
+def cmd_wallline(file="", *opt):
+    """wallline 도면.dxf [단위] [레이어 이름] [두께 최소mm 최대mm] — 두 줄로 그린 벽(평행선 쌍)을 한 줄 중심선 길이로 센다."""
+    if not file:
+        return print("쓰는 법: wallline 도면.dxf [단위] [레이어 이름] [두께 80 450]   (평행한 두 선을 벽 한 줄로 묶어 중심선 길이를 셈)")
+    a, kv = _키값(opt, {"레이어": 1, "두께": 2})
+    try:
+        doc, 배, 말 = _dxf열기(file, a[0] if a else "")
+    except ValueError as e:
+        return print(e)
+    층 = kv.get("레이어", [""])[0] if kv.get("레이어") else ""
+    tmin, tmax = 0.08, 0.45
+    if len(kv.get("두께", [])) == 2:
+        tmin, tmax = _num(kv["두께"][0]) / 1000, _num(kv["두께"][1]) / 1000
+    seg = []
+    for e in doc.modelspace():
+        t = e.dxftype()
+        if 층 and e.dxf.layer != 층:
+            continue
+        if t == "LINE":
+            열 = [((e.dxf.start.x * 배, e.dxf.start.y * 배), (e.dxf.end.x * 배, e.dxf.end.y * 배))]
+        elif t in ("LWPOLYLINE", "POLYLINE"):
+            pts = [(x * 배, y * 배) for x, y in _선점(e)]
+            열 = list(zip(pts, pts[1:]))
+        else:
+            continue
+        for p, q in 열:
+            L = math.dist(p, q)
+            if L >= 0.3:
+                seg.append((L, p, q, e.dxf.layer))
+    if not seg:
+        return print("길이 0.3m 이상인 직선이 없습니다" + (f"(레이어 '{층}' 확인)" if 층 else ""))
+    seg.sort(key=lambda s: -s[0])
+    잘림 = len(seg) > 30000
+    seg = seg[:30000]
+    칸 = {}
+    for L, p, q, 레 in seg:
+        th = math.atan2(q[1] - p[1], q[0] - p[0]) % math.pi
+        칸.setdefault(int(round(th * 1800 / math.pi)) % 1800, []).append((L, p, q, 레))
+    쌍, 중심, 두께들, 쌍층, 짝지은 = 0, 0.0, {}, {}, 0.0
+    for 키, 목록 in 칸.items():
+        th = 키 * math.pi / 1800
+        ux, uy = math.cos(th), math.sin(th)
+        S = []
+        for L, p, q, 레 in 목록:
+            off = -uy * p[0] + ux * p[1]
+            t1, t2 = sorted((ux * p[0] + uy * p[1], ux * q[0] + uy * q[1]))
+            S.append((off, t1, t2, L, 레))
+        S.sort()
+        쓴 = [False] * len(S)
+        for i in range(len(S)):
+            if 쓴[i]:
+                continue
+            for j in range(i + 1, len(S)):
+                d = S[j][0] - S[i][0]
+                if d > tmax:
+                    break
+                if 쓴[j] or d < tmin:
+                    continue
+                ov = min(S[i][2], S[j][2]) - max(S[i][1], S[j][1])
+                if ov >= 0.3 and ov >= 0.5 * min(S[i][3], S[j][3]):
+                    쓴[i] = 쓴[j] = True
+                    쌍 += 1
+                    중심 += ov
+                    짝지은 += S[i][3] + S[j][3]
+                    두께들[round(d * 100) * 10] = 두께들.get(round(d * 100) * 10, 0) + 1
+                    쌍층[S[i][4]] = 쌍층.get(S[i][4], 0) + ov
+                    break
+    전체 = sum(s[0] for s in seg)
+    print(f"도면 단위: {말}")
+    if not 쌍:
+        return print(f"두께 {tmin * 1000:.0f}~{tmax * 1000:.0f}mm로 나란한 두 줄 벽을 못 찾았습니다(벽 두께를 `두께 최소 최대`로 바꾸거나, 한 줄 벽이면 takeoff를 쓰세요).")
+    print(f"두 줄 벽 {쌍}쌍 → 중심선 길이 {중심:,.2f}m (두께 {tmin * 1000:.0f}~{tmax * 1000:.0f}mm로 나란하고 겹치는 선만)")
+    print("  두께별(mm 근처): " + ", ".join(f"{k_}mm {v}쌍" for k_, v in sorted(두께들.items(), key=lambda x: -x[1])[:6]))
+    print("  레이어별 중심선: " + ", ".join(f"{k_} {v:,.1f}m" for k_, v in sorted(쌍층.items(), key=lambda x: -x[1])[:6]))
+    print(f"  짝을 못 찾은 직선 길이는 {전체 - 짝지은:,.1f}m (한 줄 벽·가구·치수선 등, 안 셈)")
+    if 잘림:
+        print("  직선이 너무 많아 긴 것 3만 개만 봤습니다.")
+    print("문·창 자리와 기둥, 두께가 다른 벽은 빠지거나 섞일 수 있으니 도면으로 확인하세요. 한 줄 중심선이라 벽 두께는 길이에 안 들어갑니다. " + REF)
+
+
+def cmd_pdfscale(file="", *opt):
+    """pdfscale 도면.pdf — 도면 안에 적힌 축척(1:100 등)과 용지 크기를 찾아 takeoff에 쓸 축척을 제안한다."""
+    if not file:
+        return print("쓰는 법: pdfscale 도면.pdf   (도면에 적힌 '1:100' 같은 축척과 용지 크기를 찾음)")
+    try:
+        try:
+            import pymupdf as fz
+        except ImportError:
+            import fitz as fz
+    except ImportError:
+        return print("PDF를 읽으려면 PyMuPDF가 필요합니다(선택 설치).")
+    if not Path(file).exists():
+        return print(f"파일이 없습니다: {file}")
+    try:
+        doc = fz.open(file)
+    except Exception as e:
+        return print(f"PDF를 열지 못했습니다: {e}")
+    용지 = {"A0": (841, 1189), "A1": (594, 841), "A2": (420, 594), "A3": (297, 420), "A4": (210, 297)}
+    키워드 = re.compile(r"scale|축척|척도|S\s*=", re.I)
+    점 = re.compile(r"1\s*[:：]\s*(\d{1,4})\b")
+    빗 = re.compile(r"1\s*/\s*(\d{1,4})\b")
+    확실, 그냥 = {}, {}
+    print(f"PDF {doc.page_count}쪽:")
+    for n in range(min(doc.page_count, 30)):
+        pg = doc[n]
+        w, h = sorted((pg.rect.width * 0.3528, pg.rect.height * 0.3528))
+        종 = next((k_ for k_, (a_, b_) in 용지.items() if abs(w - a_) < 5 and abs(h - b_) < 5), "")
+        줄 = []
+        for b in pg.get_text("blocks"):
+            글 = str(b[4])
+            있음 = bool(키워드.search(글))
+            찾 = [int(x) for x in 점.findall(글)] + ([int(x) for x in 빗.findall(글)] if 있음 else [])
+            for v in 찾:
+                (확실 if 있음 else 그냥)[v] = (확실 if 있음 else 그냥).get(v, 0) + 1
+                줄.append(("확실" if 있음 else "참고", v))
+        종류 = f", 용지 {종}" if 종 else f", 용지 약 {w:.0f}×{h:.0f}mm"
+        설명 = ", ".join(f"1:{v}({k_})" for k_, v in sorted(set(줄), key=lambda x: (x[0], x[1]))) if 줄 else "축척 글자 못 찾음"
+        print(f"  {n + 1}쪽{종류}: {설명}")
+    if 확실:
+        대표 = max(확실, key=lambda k_: 확실[k_])
+        print(f"제안: 축척 글자와 같이 적힌 1:{대표}이 가장 많습니다 → `takeoff {Path(file).name} 축척 {대표}`")
+    elif 그냥:
+        대표 = max(그냥, key=lambda k_: 그냥[k_])
+        print(f"축척이라는 글자 없이 1:{대표}만 보입니다(시각·비율일 수도 있음). 확실하지 않으니 도면의 치수선 하나를 재어 확인한 뒤 축척을 정하세요.")
+    else:
+        print("축척 글자를 못 찾았습니다(스캔·윤곽선 글자일 수 있음). 치수선 하나의 길이를 알려 주시면 그 값으로 축척을 계산합니다.")
+    print("적힌 축척은 확대·축소 인쇄로 달라질 수 있고 쪽마다 다를 수 있습니다. " + REF)
+
+
+def cmd_pages(file="", *opt):
+    """pages 도면.pdf 축척 100 [벽만 굵기값] [표 파일.csv] — 여러 쪽 PDF를 쪽마다 따로 세어 합계를 낸다."""
+    if not file:
+        return print("쓰는 법: pages 도면.pdf 축척 100 [벽만 굵기값] [표 파일.csv]   (여러 쪽을 쪽별로 세고 합계)")
+    o = _읽기옵션표(opt)
+    try:
+        try:
+            import pymupdf as fz
+        except ImportError:
+            import fitz as fz
+    except ImportError:
+        return print("PDF를 읽으려면 PyMuPDF가 필요합니다(선택 설치).")
+    if not str(file).lower().endswith(".pdf") or not Path(file).exists():
+        return print("PDF 파일을 말해 주세요.")
+    if not o["축척"]:
+        return print("축척을 꼭 말해 주세요. 예: pages 도면.pdf 축척 100 (모르면 pdfscale 도면.pdf)")
+    n쪽 = fz.open(file).page_count
+    조각 = [t.strip().lower().replace(" ", "") for t in str(o["벽만"]).split(",") if t.strip()]
+    합, 줄, 읽음 = {}, [], 0
+    print(f"PDF {n쪽}쪽, 축척 1:{o['축척']:g}" + (f", 벽만 '{o['벽만']}'" if 조각 else ""))
+    for n in range(1, min(n쪽, 60) + 1):
+        try:
+            개, 길, _, _ = _도면읽기(file, "", o["축척"], n, None)
+        except ValueError as e:
+            print(f"  {n}쪽: 못 읽음 — {str(e)[:50]}")
+            continue
+        읽음 += 1
+        쓸 = {k_: v for k_, v in 길.items() if not 조각 or any(t in k_.lower().replace(" ", "") for t in 조각)}
+        쪽합 = sum(쓸.values())
+        for k_, v in 쓸.items():
+            합[k_] = 합.get(k_, 0) + v
+            줄.append((n, k_, round(v, 2)))
+        print(f"  {n}쪽: 선 {쪽합:,.1f}m ({len(쓸)}종)")
+    if not 읽음:
+        return
+    print(f"{읽음}쪽 합계 선 길이 {sum(합.values()):,.1f}m")
+    for k_, v in sorted(합.items(), key=lambda x: -x[1])[:8]:
+        print(f"  {k_}: {v:,.1f}m")
+    if o["표"]:
+        print("표 파일:", _표쓰기(o["표"], ("쪽", "선 종류", "길이m"), 줄))
+    print("쪽마다 축척이 다르면 맞지 않습니다(pdfscale로 확인). 쪽 사이에 같은 도면이 겹쳐 들어 있으면 두 번 셉니다. " + REF)
+
+
+def cmd_qtydiff(a="", b="", *opt):
+    """qtydiff 옛도면 새도면 [단위] [축척 100] [쪽 N] [표 파일.csv] — 두 도면의 블록 개수·선 길이 차이만 표로(어디가 바뀐 그림은 drawdiff)."""
+    if not a or not b:
+        return print("쓰는 법: qtydiff 옛도면 새도면 [단위] [축척 100]   (수량이 얼마나 늘고 줄었는지. 달라진 자리 그림은 drawdiff)")
+    o = _읽기옵션표(opt)
+    결과 = []
+    for f in (a, b):
+        try:
+            개, 길, 말, _ = _도면읽기(f, o["단위"], o["축척"], o["쪽"], None)
+        except ValueError as e:
+            return print(e)
+        개, 길, _, _ = _매핑적용(개, 길, _매핑읽기(o["매핑"]))
+        결과.append((개, 길))
+    (개1, 길1), (개2, 길2) = 결과
+    줄, 바뀜 = [], 0
+    print(f"옛: {Path(a).name}  →  새: {Path(b).name}")
+    for k_ in sorted(set(개1) | set(개2), key=lambda k_: -max(개1.get(k_, 0), 개2.get(k_, 0))):
+        x, y = 개1.get(k_, 0), 개2.get(k_, 0)
+        줄.append(("블록(개)", k_, x, y, y - x))
+        if x != y:
+            바뀜 += 1
+            print(f"  블록 {k_}: {x:g} → {y:g} ({y - x:+g}개)")
+    for k_ in sorted(set(길1) | set(길2), key=lambda k_: -max(길1.get(k_, 0), 길2.get(k_, 0))):
+        x, y = 길1.get(k_, 0), 길2.get(k_, 0)
+        줄.append(("선 길이(m)", k_, round(x, 2), round(y, 2), round(y - x, 2)))
+        if abs(y - x) > max(0.05, x * 0.001):
+            바뀜 += 1
+            print(f"  선 {k_}: {x:,.2f}m → {y:,.2f}m ({y - x:+,.2f}m{', %+.1f%%' % ((y - x) / x * 100) if x else ''})")
+    if not 바뀜:
+        print("수량이 같습니다(블록 개수·선 길이 모두).")
+    if o["표"]:
+        print("표 파일:", _표쓰기(o["표"], ("종류", "이름", "옛", "새", "차이"), 줄))
+    print("수량만 비교합니다(옮겨진 것은 안 잡힘). 달라진 자리를 보려면 drawdiff. " + REF)
+
+
+_기호짐작 = {
+    "문": ("door", "문"), "창": ("window", "창"), "계단": ("stair", "계단"),
+    "변기·세면": ("toilet", "wc", "변기", "lavatory", "세면"), "기둥": ("column", "기둥"),
+    "가구": ("chair", "table", "desk", "의자", "책상", "탁자"), "콘센트·스위치": ("outlet", "콘센트", "switch", "스위치"),
+    "조명": ("light", "lamp", "조명", "등기구"), "소방": ("fire", "소화", "sprinkler", "감지기"),
+}
+
+
+def cmd_symbols(file="", *opt):
+    """symbols 도면.dxf [단위] — 블록 이름으로 문·창·계단·변기·기둥 같은 기호를 짐작해 개수를 낸다(제안만, 확정은 사람)."""
+    if not file:
+        return print("쓰는 법: symbols 도면.dxf   (블록 이름으로 문·창 같은 기호를 짐작해 개수를 보여 줌. 맞으면 map으로 저장)")
+    try:
+        개, 길, 말, _ = _도면읽기(file, opt[0] if opt else "", None, 1, None)
+    except ValueError as e:
+        return print(e)
+    if not 개:
+        return print("블록(기호)이 없습니다. 선으로만 그린 기호는 못 셉니다(PDF·사진은 qty).")
+    분류, 못 = {}, {}
+    for n, v in 개.items():
+        소 = n.lower()
+        종 = next((k_ for k_, ws in _기호짐작.items() if any(w in 소 for w in ws)), "")
+        (분류.setdefault(종, {}) if 종 else 못).__setitem__(n, v)
+    for 종, d in 분류.items():
+        print(f"{종} 같음: 합계 {sum(d.values())}개 — " + ", ".join(f"{n} {v}" for n, v in sorted(d.items(), key=lambda x: -x[1])[:6]))
+    if 못:
+        print(f"이름으로 짐작이 안 되는 블록 {len(못)}종: " + ", ".join(f"{n} {v}" for n, v in sorted(못.items(), key=lambda x: -x[1])[:10]))
+    print("이름만 보고 한 짐작입니다. 맞는 것은 `map 블록 패턴 품목`으로 저장하세요(예: map 블록 *DOOR* 문). " + REF)
+
+
+def _노가다시험():
+    """면적·길이표·점검·글자 바꾸기·속성표·치수·벽선·PDF 축척·쪽별·수량 비교(가짜 도면)."""
+    import contextlib
+    import io
+    import tempfile
+    import ezdxf
+
+    def 돌려(함수, *a):
+        b = io.StringIO()
+        with contextlib.redirect_stdout(b):
+            함수(*a)
+        return b.getvalue()
+
+    with tempfile.TemporaryDirectory() as td:
+        T = Path(td)
+        d = ezdxf.new("R2010")
+        d.header["$INSUNITS"] = 6
+        d.layers.add("룸")
+        d.layers.add("빈층")
+        d.layers.add("벽")
+        d.blocks.new("안쓰는블록")
+        d.blocks.new("DOOR1")
+        b = d.blocks.new("TAGBLK")
+        b.add_attdef("NAME", (0, 0), "기본")
+        m = d.modelspace()
+        m.add_lwpolyline([(0, 0), (10, 0), (10, 5), (0, 5)], close=True, dxfattribs={"layer": "룸"})
+        m.add_circle((20, 20), 1, dxfattribs={"layer": "기둥"})
+        for i in range(30):
+            m.add_line((i, 8), (i + 1, 8), dxfattribs={"layer": "벽"})
+        m.add_line((0, 8), (1, 8), dxfattribs={"layer": "벽"})  # 겹침
+        m.add_line((3, 3), (3, 3), dxfattribs={"layer": "벽"})  # 길이 0
+        m.add_line((1e6, 1e6), (1e6 + 1, 1e6), dxfattribs={"layer": "벽"})  # 멀리
+        m.add_blockref("DOOR1", (2, 2))
+        m.add_blockref("DOOR1", (6, 2))
+        m.add_text("개정 A 도면", dxfattribs={"insert": (1, 1), "layer": "룸"})
+        r = m.add_blockref("TAGBLK", (4, 4))
+        r.add_auto_attribs({"NAME": "펌프-1"})
+        dim = m.add_linear_dim(base=(2500, 1000), p1=(0, 0), p2=(5000, 0), text="4500")
+        dim.render()
+        f = T / "t.dxf"
+        d.saveas(str(f))
+        t = 돌려(cmd_area, str(f))
+        assert "룸: 1개, 50.00㎡ (15.1평)" in t and "기둥: 1개, 3.14㎡" in t, "면적 합계가 다릅니다"
+        t = 돌려(cmd_lenlist, str(f), "레이어", "룸", "표", str(T / "l.csv"))
+        assert "합계: 30.00m" in t and (T / "l.csv").exists(), "길이표가 다릅니다"
+        t = 돌려(cmd_audit, str(f), "정리본", str(T / "c.dxf"))
+        assert "겹친 선·원·블록·글자: 1개" in t and "길이 0인 선: 1개" in t, "겹침·길이 0 점검이 다릅니다"
+        assert "안쓰는블록" in t and "빈층" in t and "멀리 떨어진 점" in t and "낙서·잘못 둔 물건 후보): 1개" in t, "쓰지 않는 것·먼 점 점검이 다릅니다"
+        assert (T / "c.dxf").exists(), "정리본이 안 만들어짐"
+        assert "원본과 같은 이름" in 돌려(cmd_audit, str(f), "정리본", str(f)), "원본 덮어쓰기 막기"
+        t = 돌려(cmd_textfind, str(f), "개정")
+        assert "1개" in t, "글자 찾기"
+        t = 돌려(cmd_textfix, str(f), "개정 A", "개정 B", "저장", str(T / "x.dxf"))
+        assert "1개" in t and (T / "x.dxf").exists(), "글자 바꾸기"
+        assert "개정 B" in 돌려(cmd_textfind, str(T / "x.dxf"), "개정 B"), "바꾼 글자가 저장 안 됨"
+        assert "개정 A" in 돌려(cmd_textfind, str(f), "개정 A"), "원본이 바뀌면 안 됨"
+        t = 돌려(cmd_textfix, str(f), "없는말", "x")
+        assert "아무것도 바꾸지 않았" in t
+        t = 돌려(cmd_attrib, str(f), "표", str(T / "a.csv"))
+        assert "펌프-1" in t and (T / "a.csv").exists(), "속성표"
+        t = 돌려(cmd_dimcheck, str(f))
+        assert "4500" in t and "5,000.00" in t, "치수 글자 불일치 찾기"
+        t = 돌려(cmd_symbols, str(f))
+        assert "문 같음: 합계 2개" in t, "기호 짐작"
+        w = ezdxf.new("R2010")
+        w.header["$INSUNITS"] = 6
+        wm = w.modelspace()
+        for y in (0, 0.2):
+            wm.add_line((0, y), (10, y), dxfattribs={"layer": "벽"})
+        for x in (20, 20.2):
+            wm.add_line((x, 0), (x, 5), dxfattribs={"layer": "벽"})
+        wm.add_line((0, 30), (3, 30), dxfattribs={"layer": "치수"})
+        w.saveas(str(T / "w.dxf"))
+        t = 돌려(cmd_wallline, str(T / "w.dxf"))
+        assert "2쌍" in t and "15.00m" in t, "두 줄 벽 중심선이 다릅니다"
+        d2 = ezdxf.new("R2010")
+        d2.header["$INSUNITS"] = 6
+        d2.blocks.new("DOOR1")
+        m2 = d2.modelspace()
+        m2.add_blockref("DOOR1", (0, 0))
+        m2.add_line((0, 0), (12, 0), dxfattribs={"layer": "벽"})
+        d3 = ezdxf.new("R2010")
+        d3.header["$INSUNITS"] = 6
+        d3.blocks.new("DOOR1")
+        m3 = d3.modelspace()
+        for i in range(3):
+            m3.add_blockref("DOOR1", (i, 0))
+        m3.add_line((0, 0), (10, 0), dxfattribs={"layer": "벽"})
+        d2.saveas(str(T / "q1.dxf"))
+        d3.saveas(str(T / "q2.dxf"))
+        t = 돌려(cmd_qtydiff, str(T / "q1.dxf"), str(T / "q2.dxf"), "표", str(T / "q.csv"))
+        assert "블록 DOOR1: 1 → 3 (+2개)" in t and "12.00m → 10.00m" in t and (T / "q.csv").exists(), "수량 비교"
+        # 저장해 둔 벽만 기본값 + 표 파일 + 쪽별 합계 + 축척 찾기
+        try:
+            import pymupdf as fz
+        except ImportError:
+            try:
+                import fitz as fz
+            except ImportError:
+                return
+        pdf = fz.open()
+        for n in range(2):
+            pg = pdf.new_page(width=842, height=595)
+            pg.draw_line((50, 50), (50 + 283.46, 50), color=(0, 0, 0), width=3.0)
+            pg.draw_line((50, 100), (50 + 283.46, 100), color=(0, 0, 1), width=0.3)
+            pg.insert_text((600, 560), "SCALE 1:100", fontsize=9)
+        pdf.save(str(T / "p.pdf"))
+        pdf.close()
+        t = 돌려(cmd_pdfscale, str(T / "p.pdf"))
+        assert "A4" in t and "1:100(확실)" in t and "축척 100" in t, "PDF 축척 찾기"
+        t = 돌려(cmd_pages, str(T / "p.pdf"), "축척", "100", "벽만", "굵기3.00", "표", str(T / "pg.csv"))
+        assert "2쪽 합계 선 길이 20.0m" in t and (T / "pg.csv").exists(), "쪽별 합계"
+        mp = T / "m.json"
+        돌려(cmd_map, str(mp), "벽만", "색#000000굵기3.00")
+        t = 돌려(cmd_takeoff, str(T / "p.pdf"), "축척", "100", "매핑", str(mp), "그림없음", "표", str(T / "tk.csv"))
+        assert "저장해 둔 기본값" in t and "굵기0.30" not in t.split("제외하기로")[0].split("레이어별")[1], "저장한 벽만 기본값"
+        assert (T / "tk.csv").exists(), "takeoff 표 파일"
+        t = 돌려(cmd_takeoff, str(T / "p.pdf"), "축척", "100", "매핑", str(mp), "그림없음", "벽만", "전체")
+        assert "굵기0.30" in t, "벽만 전체로 기본값 끄기"
+        mp2 = T / "m2.json"
+        돌려(cmd_map, str(mp2), "벽만", "굵기9.99")
+        t = 돌려(cmd_takeoff, str(T / "p.pdf"), "축척", "100", "매핑", str(mp2), "그림없음")
+        assert "전체 선을 셌습니다" in t, "안 맞는 기본값은 전체로"
+        sc = fz.open()
+        sc.new_page(width=600, height=800)
+        sc.save(str(T / "s.pdf"))
+        sc.close()
+        t = 돌려(cmd_takeoff, str(T / "s.pdf"), "축척", "100")
+        assert "스캔·사진 PDF" in t and "qty" in t, "스캔 PDF 안내"
+
+
 def 자체시험():
     import contextlib
     import io
@@ -4311,6 +5128,7 @@ def 자체시험():
         _덩어리시험()
         _pdf글자시험()
         _pdf벽시험()
+        _노가다시험()
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
