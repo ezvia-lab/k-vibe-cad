@@ -2582,6 +2582,57 @@ def _oda경로찾기():
     return ""
 
 
+def _pdf글자윤곽(조각들, 쪽크기):
+    """글자가 윤곽선(짧은 선들의 닫힌 묶음)으로 그려진 PDF에서 글자 쪽 조각의 번호 집합을 돌려준다.
+    이어진 선 묶음 중 크기가 쪽의 5% 이하이고 선이 8개 이상인 것이 서로 가까이 4개 이상 모여 있으면 글자로 본다.
+    글자 안·곁에 붙은 작은 묶음(ㅇ 속 동그라미·점·획)도 따라간다. 본 도면의 벽·가구처럼 크거나 홀로 있는 묶음은 건드리지 않는다."""
+    n = len(조각들)
+    부모 = list(range(n))
+
+    def 찾기(i):
+        while 부모[i] != i:
+            부모[i] = 부모[부모[i]]
+            i = 부모[i]
+        return i
+    끝점 = {}
+    for i, pts in enumerate(조각들):
+        for q in (pts[0], pts[-1]):
+            k = (round(q[0] * 2), round(q[1] * 2))
+            if k in 끝점:
+                부모[찾기(i)] = 찾기(끝점[k])
+            else:
+                끝점[k] = i
+    묶음 = {}
+    for i in range(n):
+        묶음.setdefault(찾기(i), []).append(i)
+    한계 = 0.05 * 쪽크기
+    정보 = []
+    for ids in 묶음.values():
+        xs = [q[0] for i in ids for q in 조각들[i]]
+        ys = [q[1] for i in ids for q in 조각들[i]]
+        정보.append((ids, min(xs), min(ys), max(xs), max(ys)))
+
+    def 거리(a, b):
+        return math.hypot(max(a[1] - b[3], b[1] - a[3], 0), max(a[2] - b[4], b[2] - a[4], 0))
+    후보 = [t for t in 정보 if len(t[0]) >= 8 and max(t[3] - t[1], t[4] - t[2]) <= 한계]
+    글자 = []
+    for t in 후보:
+        크기 = max(t[3] - t[1], t[4] - t[2])
+        이웃 = sum(1 for u in 후보 if u is not t and 거리(t, u) <= 크기 * 2)
+        if 이웃 >= 3:
+            글자.append(t)
+    나온 = set()
+    for t in 글자:
+        나온.update(t[0])
+    if 글자:
+        작은 = [t for t in 정보 if max(t[3] - t[1], t[4] - t[2]) <= 한계 and t not in 글자]
+        for t in 작은:
+            크기 = max(t[3] - t[1], t[4] - t[2])
+            if any(거리(t, g) <= max(크기, 3) for g in 글자):
+                나온.update(t[0])
+    return 나온, len(글자)
+
+
 def _pdf읽기(p, 축척, 쪽, 자료=None):
     """벡터 PDF에서 색·굵기별 선 길이(m)와 반복되는 글자(기호 이름) 개수를 센다. 축척 필요(예: 100 → 1:100)."""
     try:
@@ -2604,6 +2655,7 @@ def _pdf읽기(p, 축척, 쪽, 자료=None):
         raise ValueError(f"PDF는 축척을 알아야 길이를 잽니다. 도면 표제란의 축척(예: 1:100)을 `축척 100`으로 말해 주세요 (이 PDF는 {len(doc)}쪽, 용지 {page.rect.width / 72 * 25.4:.0f}×{page.rect.height / 72 * 25.4:.0f}mm)")
     배 = 축척 / 72 * 0.0254  # PDF 1pt → 실제 m
     길이, 가닥 = {}, 0
+    선들 = []  # (열쇠, 점들, 길이pt) — 조각 하나씩
     for d in page.get_drawings():
         c = d.get("color")
         if c is None:
@@ -2616,29 +2668,32 @@ def _pdf읽기(p, 축척, 쪽, 자료=None):
                         자료.setdefault("회색", []).append([(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1), (r.x0, r.y0)])
             continue
         열쇠 = "색#%02x%02x%02x 굵기%.2f" % (*(int(round(v * 255)) for v in c[:3]), d.get("width") or 0)
-        L = 0.0
-        조각 = []
         for it in d["items"]:
             if it[0] == "l":
-                L += math.dist((it[1].x, it[1].y), (it[2].x, it[2].y))
-                조각.append([(it[1].x, it[1].y), (it[2].x, it[2].y)])
+                선들.append((열쇠, [(it[1].x, it[1].y), (it[2].x, it[2].y)], math.dist((it[1].x, it[1].y), (it[2].x, it[2].y))))
             elif it[0] == "re":
                 r = it[1]
-                L += 2 * (r.width + r.height)
-                조각.append([(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1), (r.x0, r.y0)])
+                선들.append((열쇠, [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1), (r.x0, r.y0)], 2 * (r.width + r.height)))
             elif it[0] == "c":
                 pts = [it[1], it[2], it[3], it[4]]
-                L += sum(math.dist((a.x, a.y), (b.x, b.y)) for a, b in zip(pts, pts[1:]))
-                조각.append([(a.x, a.y) for a in pts])
+                선들.append((열쇠, [(a.x, a.y) for a in pts], sum(math.dist((a.x, a.y), (b.x, b.y)) for a, b in zip(pts, pts[1:]))))
             elif it[0] == "qu":
                 q = it[1]
-                L += math.dist((q.ul.x, q.ul.y), (q.ur.x, q.ur.y)) * 2 + math.dist((q.ul.x, q.ul.y), (q.ll.x, q.ll.y)) * 2
-                조각.append([(q.ul.x, q.ul.y), (q.ur.x, q.ur.y), (q.lr.x, q.lr.y), (q.ll.x, q.ll.y), (q.ul.x, q.ul.y)])
+                선들.append((열쇠, [(q.ul.x, q.ul.y), (q.ur.x, q.ur.y), (q.lr.x, q.lr.y), (q.ll.x, q.ll.y), (q.ul.x, q.ul.y)],
+                             math.dist((q.ul.x, q.ul.y), (q.ur.x, q.ur.y)) * 2 + math.dist((q.ul.x, q.ul.y), (q.ll.x, q.ll.y)) * 2))
+    글자쪽, 글자수 = _pdf글자윤곽([t[1] for t in 선들], max(page.rect.width, page.rect.height))
+    글자길이 = 0.0
+    for i, (열쇠, 점들, L) in enumerate(선들):
+        if i in 글자쪽:
+            글자길이 += L * 배
+            if 자료 is not None:
+                자료.setdefault("회색", []).append(점들)
+            continue
         if L:
             길이[열쇠] = 길이.get(열쇠, 0) + L * 배
             가닥 += 1
             if 자료 is not None:
-                자료.setdefault("선", []).extend((열쇠, c_) for c_ in 조각)
+                자료.setdefault("선", []).append((열쇠, 점들))
     글자, 낱말 = {}, []
     for w in page.get_text("words"):
         t = w[4].strip()
@@ -2650,7 +2705,10 @@ def _pdf읽기(p, 축척, 쪽, 자료=None):
         자료["y아래"] = True
         자료["견본반경"] = 25.0
         자료["점"] = [(t, x, y) for t, x, y, _h in 낱말 if t in 개수]
-    return 개수, 길이, f"PDF {쪽}/{len(doc)}쪽, 축척 1:{축척:g}(말씀하신 값, 선 굵기·색별 길이이고 글자는 도면 안 글자 개수)", 0
+    안내 = f"PDF {쪽}/{len(doc)}쪽, 축척 1:{축척:g}(말씀하신 값, 선 굵기·색별 길이이고 글자는 도면 안 글자 개수)"
+    if 글자수:
+        안내 += f"; 윤곽선으로 그려진 글자 {글자수}덩어리({글자길이:,.0f}m)는 길이에서 뺐고 그림에는 회색으로 남김"
+    return 개수, 길이, 안내, 0
 
 
 def _도면읽기(path, 단위="", 축척=None, 쪽=1, 자료=None):
@@ -3937,6 +3995,50 @@ def _덩어리시험():
         cmd_takeoff(str(x2), "그림", str(d / "y.svg"))
 
 
+def _pdf글자시험():
+    """글자가 윤곽선으로 그려진 PDF: 글자는 길이에서 빼고, 벽·곡선·작은 기호는 그대로 센다(가짜 도면)."""
+    def 원(cx, cy, r, n=16):
+        pts = [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+        return list(zip(pts, pts[1:] + pts[:1]))
+    벽 = [((50, 50), (550, 50)), ((550, 50), (550, 350)), ((550, 350), (50, 350)), ((50, 350), (50, 50))]
+    곡선점 = [(100 + 200 * math.cos(math.pi * k / 40), 350 - 200 * math.sin(math.pi * k / 40)) for k in range(41)]
+    곡선 = list(zip(곡선점, 곡선점[1:]))
+    기호 = [((300, 200), (310, 200)), ((310, 200), (310, 210)), ((310, 210), (300, 210)), ((300, 210), (300, 200))]
+    홀로원 = 원(400, 250, 6, 12)
+    글자 = []
+    for k in range(6):
+        글자 += 원(120 + k * 22, 330, 8) + 원(120 + k * 22, 330, 4, 10)
+    굵은 = 벽 + 곡선 + 기호 + 홀로원
+    조각 = [list(t) for t in 굵은 + 글자]
+    나온, 수 = _pdf글자윤곽(조각, 600)
+    assert 나온 == set(range(len(굵은), len(조각))), "글자 윤곽만 골라야 함"
+    assert 수 >= 6, "글자 덩어리 수"
+    try:
+        import pymupdf as fz
+    except ImportError:
+        try:
+            import fitz as fz
+        except ImportError:
+            return
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        결과 = []
+        for 이름, 선들 in (("a.pdf", 굵은 + 글자), ("b.pdf", 굵은)):
+            doc = fz.open()
+            pg = doc.new_page(width=600, height=400)
+            for a, b in 선들:
+                pg.draw_line(a, b, color=(0, 0, 0), width=1.0)
+            f = Path(td) / 이름
+            doc.save(str(f))
+            doc.close()
+            자료 = {}
+            _, 길이, 안내, _ = _pdf읽기(f, 100, 1, 자료)
+            결과.append((sum(길이.values()), 안내, len(자료.get("회색", []))))
+    assert abs(결과[0][0] - 결과[1][0]) < 0.01, "글자를 뺀 길이가 글자 없는 도면과 같아야 함"
+    assert "윤곽선으로 그려진 글자" in 결과[0][1] and "윤곽선으로 그려진 글자" not in 결과[1][1], "글자를 뺐다고 알려야 함"
+    assert 결과[0][2] == len(글자), "뺀 글자는 회색 그림으로 남아야 함"
+
+
 def 자체시험():
     import contextlib
     import io
@@ -4123,6 +4225,7 @@ def 자체시험():
         _수량표시험()
         _표시시험()
         _덩어리시험()
+        _pdf글자시험()
     text = out.getvalue()
     assert "10.000 ~ 10.015" in text, "fit H7/g6 Ø10 구멍 값이 다릅니다"
     assert "9.986 ~ 9.995" in text, "fit H7/g6 Ø10 축 값이 다릅니다: " + text
